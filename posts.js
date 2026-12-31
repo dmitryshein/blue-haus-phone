@@ -1,8 +1,8 @@
 // Posts the other person pitched: see one as it will go out, then say yes or no. The same list, the same
-// fingerprint and the same history as on the Mac (src/renderer/posts.js). Building and changing a post, and
-// marking it as posted, stay on the Mac.
+// fingerprint and the same history as on the Mac (src/renderer/posts.js). A ready one is posted from here
+// too (out.js). Building and changing a post stay on the Mac.
 (() => {
-  const { $, esc, n, icon, toast } = UI, { TO, FORMATS, toOf, postTo, sig, history, lastNote } = Lists;
+  const { $, esc, n, icon, toast } = UI, { toOf, postTo, sig, history, lastNote } = Lists;
   const NO = ['Another photo', 'Another caption', 'Too much like the last one', 'Not now'], STATE = { ready: 'Ready', mine: 'Your turn', theirs: '', draft: 'Draft', aside: 'Set aside' };
   let known = false, why = '', at = '', shown = '', busy = false, aside = false;
 
@@ -45,7 +45,7 @@
   function status(x) {
     const st = state(x), e = history(x).filter(y => y.do === 'pitch' || y.do === 'back').pop();
     if (st === 'aside') return `${x.aside.by === App.me() ? 'You' : App.nameOf(x.aside.by)} set this aside ${ago(x.aside.at)}`;
-    if (st === 'ready') return x.ok && x.ok[App.me()] && x.ok[App.them()] && !(x.forced && x.forced.sig === sig(x)) ? 'You both said yes. Once it’s up, mark it as posted on a Mac.' : 'It goes out without a yes from both of you.';
+    if (st === 'ready') return x.ok && x.ok[App.me()] && x.ok[App.them()] && !(x.forced && x.forced.sig === sig(x)) ? 'You both said yes. Once it’s up, mark it as posted.' : 'It goes out without a yes from both of you.';
     if (st === 'mine') return e ? `${P()} ${e.do === 'back' ? 'pitched it back' : 'pitched this'} ${ago(e.at)}${(e.what || []).length ? `: ${both(e.what)}` : ''}` : `${P()} said yes`;
     if (st === 'theirs') return `You said yes. Waiting for ${P()}.`;
     return e ? 'Changed since it was pitched, and not pitched again yet.' : 'A draft, not pitched yet.';
@@ -67,9 +67,9 @@
       <div class="strip ${k > 1 ? '' : 'lone'}" id="strip">${x.rels.map((r, i) => `<button class="frame" data-f="${i}" aria-label="Photo ${i + 1} of ${k}, look closer"></button>`).join('')}</div>${k > 1 ? `<p id="nth">1 of ${k}</p>` : ''}
       <p class="soft" id="stat">${esc(status(x))}</p>${note ? `<div class="said-by">“${esc(note.note)}”<small>${note.by === App.me() ? 'You' : esc(App.nameOf(note.by))}, ${esc(ago(note.at))}</small></div>` : ''}
       ${gone ? `<p class="note bad">${icon('x')}<span>${n(gone, 'photo')} can’t be used anymore, so it can’t go out like this. Take ${gone === 1 ? 'it' : 'them'} out on a Mac.</span></p>` : ''}${!Rate.ready() && Rate.why() ? `<p class="note bad">${icon('x')}<span>${esc(Rate.why())}</span></p>` : ''}
-      ${words(x)}${App.saves() || (st !== 'mine' && st !== 'aside') ? '' : '<p class="soft">Saving is off on this phone, so this is only to look at.</p>'}
-      ${App.saves() && st === 'mine' ? `<div class="foot two"><button class="big alt" id="no">No</button><button class="big" id="yes" data-off="${gone || !Rate.ready() ? 1 : 0}">Yes, approve</button></div>` : App.saves() && st === 'aside' ? `<div class="foot"><button class="big alt" id="bring">Bring it back</button></div>` : ''}</div>`;
-    $('#back').onclick = UI.back; if ($('#yes')) { $('#yes').onclick = () => answer(x, 'ok'); $('#no').onclick = () => no(x); } if ($('#bring')) $('#bring').onclick = () => answer(x, 'bring');
+      ${st === 'ready' && Rate.ready() && !gone && App.saves() ? Out.html(x) : ''}${words(x)}${App.saves() || (!/^(mine|aside|ready)$/.test(st)) ? '' : '<p class="soft">Saving is off on this phone, so this is only to look at.</p>'}
+      ${App.saves() && st === 'mine' ? `<div class="foot two"><button class="big alt" id="no">No</button><button class="big" id="yes" data-off="${gone || !Rate.ready() ? 1 : 0}">Yes, approve</button></div>` : App.saves() && st === 'aside' ? `<div class="foot"><button class="big alt" id="bring">Bring it back</button></div>` : App.saves() && st === 'ready' ? '<div class="foot"><button class="big alt" id="up">Mark as posted</button></div>' : ''}</div>`;
+    $('#back').onclick = UI.back; if ($('#yes')) { $('#yes').onclick = () => answer(x, 'ok'); $('#no').onclick = () => no(x); } if ($('#bring')) $('#bring').onclick = () => answer(x, 'bring'); if ($('#up')) $('#up').onclick = () => Out.ask(x); Out.wire(x);
     press(); frames(x); $('#strip').scrollLeft = keep[0]; scrollTo(0, keep[1]); nth();
   }
 
@@ -79,15 +79,15 @@
   // ---------- the photos, in the shape they go out in ----------
   let fit = () => {}, nth = () => {};
   function frames(x) {
-    const strip = $('#strip'), els = [...strip.children], t = postTo(x), look = Lists.obj(x.look), F = FORMATS[look.format] || FORMATS[t ? t.formats[0] : 'portrait'], many = els.length > 1, asked = new Set();
-    fit = () => { if (!strip.isConnected) return; const room = strip.clientWidth - 2 * parseFloat(getComputedStyle(strip).paddingLeft), h = Math.min(innerHeight * .52, 620), w = Math.min(room * (many ? .88 : 1), h * F[0] / F[1]); els.forEach(e => { e.style.width = `${w}px`; e.style.height = `${w * F[1] / F[0]}px`; }); };
+    const strip = $('#strip'), els = [...strip.children], look = Lists.obj(x.look), F = Lists.shape(x), many = els.length > 1, asked = new Set();
+    fit = () => { if (!strip.isConnected) return; const room = strip.clientWidth - 2 * parseFloat(getComputedStyle(strip).paddingLeft), h = Math.min(innerHeight * (state(x) === 'ready' ? .38 : .52), 620), w = Math.min(room * (many ? .88 : 1), h * F[0] / F[1]); els.forEach(e => { e.style.width = `${w}px`; e.style.height = `${w * F[1] / F[0]}px`; }); };
     const show = i => {
       const e = els[i], rel = x.rels[i]; if (!e || asked.has(i) || !Rate.ready()) return; asked.add(i);
       const p = Rate.photo(rel); if (!p) { e.innerHTML = '<p>This photo can’t be used anymore</p>'; e.disabled = true; return; }
       e.innerHTML = '<div class="spin"></div>';
       Rate.picture(p).then(async u => {
-        const im = new Image(); im.alt = `${p.s.type}${p.s.area ? ', ' + p.s.area : ''}`; im.draggable = false; im.src = u; await im.decode().catch(() => {}); if (!im.naturalWidth) throw new Error('That photo can’t be opened.');
-        const c = Lists.obj(x.crops)[rel], tall = F[1] > F[0] * 1.1 && !/^(story|cover)$/.test(toOf(x)), [l, tp, w, h] = Lists.crop(F, im.naturalWidth, im.naturalHeight, c, !many && tall && im.naturalWidth > im.naturalHeight);
+        const im = new Image(); im.alt = `${p.s.type}${p.s.area ? ', ' + p.s.area : ''}`; im.draggable = false; im.src = u; await Promise.all([im.decode().catch(() => {}), Out.know()]); if (!im.naturalWidth) throw new Error('That photo can’t be opened.');
+        const [l, tp, w, h] = Out.sit(x, rel, im.naturalWidth, im.naturalHeight);
         Object.assign(im.style, { left: `${l * 100}%`, top: `${tp * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` }); e.innerHTML = ''; e.classList.add('on'); if (/^(black|cream)$/.test(look.bg)) e.classList.add(look.bg);
         if (look.bg === 'blur' && (w < .999 || h < .999)) { const far = im.cloneNode(); far.className = 'far'; far.alt = ''; Object.assign(far.style, { left: '-8%', top: '-8%', width: '116%', height: '116%', objectFit: 'cover' }); e.append(far); }
         e.append(im); e.onclick = () => UI.view(u, im.alt);

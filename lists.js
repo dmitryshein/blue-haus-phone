@@ -1,12 +1,32 @@
 // The rules, without any screen or network: what a change does to a shared list, which edit is of which
 // favorite, which photos may be shown. They're the same as the Mac app's (src/main/lists.js, progress.js,
-// waiting.js, importer.js and review.js), and tools/phone-lists-test.js checks that they stay the same.
+// waiting.js, importer.js, store.js and review.js), and tools/phone-lists-test.js checks that they stay the same.
 (function (out) {
   // ---------- changes to the shared lists ----------
   // Every change can be made twice without harm, because it's made again on Drive's newest version.
   // Each one says whether it changed anything.
   const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // What Drive has (`now`) with what you changed (`mine`, starting from `was`): whatever changed on either side is kept (src/main/store.js).
+  const rec = v => !!v && typeof v === 'object' && !Array.isArray(v), alike = (a, b) => a === b || same(a, b);
+  function merge(was, now, mine) {
+    if (now === undefined || now === null || mine === null || alike(now, was) || alike(now, mine)) return mine;
+    if (Array.isArray(mine) && Array.isArray(now)) {
+      const id = x => (rec(x) && x.id != null ? 'id:' + x.id : JSON.stringify(x)), W = new Map((Array.isArray(was) ? was : []).map(x => [id(x), x])), N = new Map(now.map(x => [id(x), x])), M = new Set(mine.map(id));
+      const out = mine.filter(x => !(W.has(id(x)) && !N.has(id(x)))).map(x => (N.has(id(x)) ? merge(W.get(id(x)), N.get(id(x)), x) : x));
+      for (const x of now) if (!W.has(id(x)) && !M.has(id(x))) out.push(x);
+      return out;
+    }
+    if (rec(mine) && rec(now)) {
+      const w = obj(was), out = {};
+      for (const k of new Set([...Object.keys(now), ...Object.keys(mine)])) { const v = alike(mine[k], w[k]) ? now[k] : k in now ? merge(w[k], now[k], mine[k]) : mine[k]; if (v !== undefined && !(!(k in mine) && k in w)) out[k] = v; }
+      return out;
+    }
+    return mine;
+  }
+  // The Used list is a sheet, not JSON: here it's { t: its text }.
+  const USED_HEAD = 'date,where,piece,files,folder,by\n', usedLine = row => row.map(s => `"${String(s == null ? '' : s).replace(/"/g, '""')}"`).join(',');
+  const HEALTH = ['areas', 'metrics', 'readings', 'listings', 'listing_updates', 'actions_done'], healthOk = (list, id, v) => HEALTH.includes(list) && typeof id === 'string' && !!id && !Object.hasOwn(Object.prototype, id) && rec(v);
   const OPS = {
     // stars for photos: 1 to 5, or 0 for none
     rate(r, { who, keys, stars, at }) {
@@ -62,6 +82,34 @@
       if (e.do === 'bring' && !x.aside) y.aside = was.aside;
       return true;
     },
+    // One value of a list, like everywhere on the Mac: `was` is what this phone was showing.
+    kv(o, { key, was, v }) { const next = merge(was === null ? undefined : was, o[key], v); if (alike(o[key], next == null ? undefined : next)) return false; if (next == null) delete o[key]; else o[key] = next; return true; },
+    // One post. Without `was` it's a new one. One the other person took away meanwhile stays away.
+    post(plan, { was, v }) {
+      const l = Array.isArray(plan.posts) ? plan.posts : (plan.posts = []), k = l.findIndex(x => x.id === v.id);
+      if (k < 0) { if (was) return false; l.push(v); return true; }
+      if (!was) return false;
+      const next = merge(was, l[k], v); if (alike(next, l[k])) return false; l[k] = next; return true;
+    },
+    gone(plan, { id }) { const l = Array.isArray(plan.posts) ? plan.posts : []; if (!l.some(x => x.id === id)) return false; plan.posts = l.filter(x => x.id !== id); return true; },
+    used(o, { row }) { let t = o.t || USED_HEAD; if (!t.endsWith('\n')) t += '\n'; const l = usedLine(row) + '\n'; if (o.t && t.includes('\n' + l)) return false; o.t = t.includes('\n' + l) ? t : t + l; return true; },
+    unused(o, { row }) { const l = '\n' + usedLine(row) + '\n', i = (o.t || '').lastIndexOf(l); if (i < 0) return false; o.t = o.t.slice(0, i + 1) + o.t.slice(i + l.length); return true; },
+    // Business health: one record of one list. Never starts the file.
+    health(d, { do: what, list, id, value }) {
+      if (!healthOk(list, id, what === 'delete' ? {} : value)) return false;
+      const l = obj(d[list]), next = what === 'delete' ? undefined : what === 'set' || !l[id] ? value : { ...l[id], ...value }; if (alike(l[id], next)) return false;
+      d[list] = { ...l }; if (next) d[list][id] = next; else delete d[list][id]; return true;
+    },
+    // New numbers from the weekly checks, one file at a time. They add, never replace or take away. Each file counts once.
+    inbox(d, { name, from, changes, at }) {
+      d.inbox = obj(d.inbox); if (d.inbox[name]) return false; let added = 0, skipped = 0;
+      for (const x of Array.isArray(changes) ? changes : []) {
+        const { op, list, id, value } = x || {}, had = healthOk(list, id, value) && obj(d[list])[id], next = op === 'merge' && had ? { ...had, ...value } : op === 'set' && !had ? value : null;
+        const fits = next && healthOk(list, id, value) && (list !== 'readings' || (!!obj(d.metrics)[next.metric] && /^\d{4}-\d\d-\d\d$/.test(next.date) && Number.isFinite(next.value)));
+        if (fits) { (d[list] = obj(d[list]))[id] = next; added++; } else skipped++;
+      }
+      d.inbox[name] = { at, from: String(from || ''), added, skipped }; return true;
+    },
   };
   function apply(value, changes) { let hit = false; for (const c of changes) if (OPS[c.op](value, c)) hit = true; return hit; }
 
@@ -76,6 +124,13 @@
     if (k < 0 || !+m[2] || +m[2] > 31) return '';
     const y = new Date(made).getFullYear(), at = [y - 1, y, y + 1].map(n => new Date(n, k, +m[2], 12)).sort((a, b) => Math.abs(a - made) - Math.abs(b - made))[0];
     return at.getMonth() === k ? `${at.getFullYear()}-${String(k + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}` : '';
+  }
+  // How many of the favorites have an edit, and what else is in a client's folder (src/main/progress.js).
+  function standing(files) {
+    const raws = [], edits = [], other = [];
+    for (const f of files) { const parts = f.path.split('/'), name = parts.pop(); if (parts.length > 3 || [...parts, name].some(p => /^[._]/.test(p)) || parts.includes(ASIDE)) continue; if (JPG.test(name)) (!parts.length || parts.some(p => /edit/i.test(p)) ? edits : other).push(name); else if (PHOTO.test(name)) raws.push(name); }
+    const from = raws.length ? raws : other, want = new Set(from.map(base)), got = new Set(edits.map(e => pickOf(want, e)).filter(Boolean));
+    return { raws: from.length, edits: edits.length, done: from.length ? got.size || Math.min(want.size, new Set(edits.map(base)).size) : 0 };
   }
   function pickOf(want, edit) {
     const b = base(edit);
@@ -132,11 +187,11 @@
   // anything agreed as Don't use. One marked photo is enough to leave its whole shoot out.
   function photos(text, no, over) {
     const rows = csv(text), col = n => { const i = (rows[0] || []).findIndex(x => x.replace(/^\uFEFF/, '').trim() === n); if (i < 0) throw new Error('The photo list looks different than expected, so no photo is shown.'); return i; };
-    const F = col('folder'), N = col('file'), D = col('do_not_post'), T = col('type'), I = col('shoot_id'), W = col('date'), O = rows[0].indexOf('orientation'), H = rows[0].indexOf('hour'), WI = rows[0].indexOf('width'), HE = rows[0].indexOf('height'), off = new Set(Object.keys(obj(no.shoots))), offp = obj(no.photos), shoots = new Map(), list = [];
+    const F = col('folder'), N = col('file'), D = col('do_not_post'), T = col('type'), I = col('shoot_id'), W = col('date'), O = rows[0].indexOf('orientation'), H = rows[0].indexOf('hour'), WI = rows[0].indexOf('width'), HE = rows[0].indexOf('height'), SP = rows[0].indexOf('sprout_set'), aside = new Map(), off = new Set(Object.keys(obj(no.shoots))), offp = obj(no.photos), shoots = new Map(), list = [];
     const dir = r => (r[F] || '').replace(/\/+$/, '');
-    for (const r of rows) if (/^y/i.test(r[D] || '') || /_DO-NOT-POST$/.test(dir(r))) off.add(dir(r));
+    const own = new Set(); for (const r of rows) if (/^y/i.test(r[D] || '') || /_DO-NOT-POST$/.test(dir(r))) { own.add(dir(r)); off.add(dir(r)); }
     for (const r of rows.slice(1)) {
-      const folder = dir(r); if (!folder || !r[N] || off.has(folder)) continue;
+      const folder = dir(r); if (!folder || !r[N] || off.has(folder)) { if (folder && r[N] && !own.has(folder)) { const p = folder.split('/').pop().split('_'), s = aside.get(folder) || { folder, name: p.join('_'), date: r[W] || p[0] || '', client: pretty(p.slice(p.length > 3 ? 3 : 2).join(' ')), count: 0 }; s.count++; aside.set(folder, s); } continue; }
       let s = shoots.get(folder);
       if (!s) {
         const p = folder.split('/').pop().split('_'), date = r[W] || p[0] || '', raw = pretty(r[T]) || pretty(p[1]), type = (obj(over.shoots)[folder] || {}).type || TYPE_FIX[raw.toLowerCase()] || raw;
@@ -146,9 +201,9 @@
       const rel = `${folder}/${r[N]}`;
       if (offp[rel]) continue;
       const w = parseInt(r[WI], 10) || 0, h = parseInt(r[HE], 10) || 0;
-      list.push({ rel, s, i: list.length, file: r[N], o: r[O] || (w && h ? (h > w * 1.05 ? 'vertical' : w > h * 1.05 ? 'horizontal' : 'square') : ''), hour: r[H] ? parseInt(r[H], 10) : -1 });
+      list.push({ rel, s, i: list.length, file: r[N], o: r[O] || (w && h ? (h > w * 1.05 ? 'vertical' : w > h * 1.05 ? 'horizontal' : 'square') : ''), hour: r[H] ? parseInt(r[H], 10) : -1, sneak: SNEAK.test(r[SP] || '') });
     }
-    return list.sort((a, b) => b.s.date.localeCompare(a.s.date) || a.i - b.i);
+    list.sort((a, b) => b.s.date.localeCompare(a.s.date) || a.i - b.i); list.aside = [...aside.values()]; return list; // aside: shoots you agreed not to use, only to know they're filed
   }
 
   // ---------- what search looks through (src/main/archive.js, load and applyTypes) ----------
@@ -168,13 +223,13 @@
       if (k === undefined) {
         const r = p.s.ids.map(id => sheet.get(id)).find(Boolean) || {}, type = look(r, 'Type'), named = obj(obj(names)[f] || obj(names)[f + DNP]);
         if (/DO NOT POST/i.test(look(r, 'Tags'))) k = -1; else {
-          const s = { folder: f, name: f.split('/').pop(), id: p.s.ids.join(', '), date: look(r, 'Date') || p.s.date, type: (obj(over.shoots)[f] || {}).type || type || p.s.type, subtype: look(r, 'Subtype'), client: named.client || look(r, 'Client') || p.s.client, area: look(r, 'Area') || p.s.area, location: look(r, 'Location (as booked)', 'Location'), borough: look(r, 'City / Borough', 'City/Borough', 'City'), state: look(r, 'State'), photographer: look(r, 'Photographer(s)', 'Photographers', 'Photographer'), count: 0 };
+          const s = { folder: f, name: f.split('/').pop(), id: p.s.ids.join(', '), date: look(r, 'Date') || p.s.date, type: (obj(over.shoots)[f] || {}).type || type || p.s.type, subtype: look(r, 'Subtype'), client: named.client || look(r, 'Client') || p.s.client, area: look(r, 'Area') || p.s.area, location: look(r, 'Location (as booked)', 'Location'), borough: look(r, 'City / Borough', 'City/Borough', 'City'), state: look(r, 'State'), photographer: look(r, 'Photographer(s)', 'Photographers', 'Photographer'), timeOfDay: look(r, 'Time of Day'), named: !!named.client, fileClient: look(r, 'Client') || p.s.client, sneakOnly: true, count: 0 };
           s.type = TYPE_FIX[s.type.toLowerCase()] || s.type; s.season = look(r, 'Season') || (+s.date.slice(5, 7) ? seasonOf(s.date) : ''); s.year = s.date.slice(0, 4); s.side = sideOf(s.type, over); k = shoots.push(s) - 1;
         }
         at.set(f, k);
       }
       if (k < 0) continue;
-      shoots[k].count++; photos.push({ rel: p.rel, file: p.file, s: k, shoot: shoots[k], o: p.o, hour: p.hour, tags: (tags.get(p.rel) || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean), hero: false, dnp: false });
+      shoots[k].count++; if (!p.sneak) shoots[k].sneakOnly = false; photos.push({ rel: p.rel, file: p.file, s: k, shoot: shoots[k], o: p.o, hour: p.hour, tags: (tags.get(p.rel) || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean), hero: false, dnp: false });
     }
     return { shoots, photos, at, customTypes: over.types || [] };
   }
@@ -191,8 +246,8 @@
 
   // ---------- posts: where one goes, and whose turn it is (src/renderer/posts.js) ----------
   const TO = {
-    post: { place: 'instagram', label: 'Instagram post', formats: ['portrait', 'tall', 'square', 'landscape'] }, story: { place: 'instagram', label: 'Instagram Story', formats: ['story'] }, cover: { place: 'instagram', label: 'Reel cover', formats: ['reel'] },
-    pin: { place: 'pinterest', label: 'Pinterest pin', formats: ['pin'] }, google: { place: 'google', label: 'Google Business Profile', formats: ['gwide', 'gsquare'] },
+    post: { place: 'instagram', label: 'Instagram post', short: 'Post', formats: ['portrait', 'tall', 'square', 'landscape'], max: 20, where: 'Instagram' }, story: { place: 'instagram', label: 'Instagram Story', short: 'Story', formats: ['story'], max: 10, where: 'Instagram Story' }, cover: { place: 'instagram', label: 'Reel cover', short: 'Reel cover', formats: ['reel'], max: 1, where: 'Instagram' },
+    pin: { place: 'pinterest', label: 'Pinterest pin', short: 'Pin', formats: ['pin'], max: 10, where: 'Pinterest' }, google: { place: 'google', label: 'Google Business Profile', short: 'Google', formats: ['gwide', 'gsquare'], max: 5, where: 'Google' },
   };
   const FORMATS = { portrait: [1080, 1350], tall: [1080, 1440], square: [1080, 1080], landscape: [1080, 566], story: [1080, 1920], reel: [1080, 1920], pin: [1000, 1500], gwide: [1200, 900], gsquare: [1200, 1200] };
   const toOf = x => ('to' in x ? x.to || '' : 'post'), postTo = x => TO[toOf(x)] || null;
@@ -232,5 +287,19 @@
     return [at(W, w, cx) / W, at(H, h, cy) / H, w / W, h / H];
   }
 
-  Object.assign(out, { archive, place, color, labelDefs, labelsOn, TO, FORMATS, toOf, postTo, sig, history, postState, lastNote, byDate, crop, apply, client, clientOf, dueOf, pickOf, base, state, tally, csv, photos, sideOf, SNEAK, obj });
+  // The size a post's photos go out in, and where one sits in it. A lone wide photo on a tall card is shown whole.
+  const shape = x => FORMATS[obj(x.look).format] || FORMATS[postTo(x) ? postTo(x).formats[0] : 'portrait'];
+  // One nobody cropped by hand is centered on its people, if a Mac has found them (`boxes`, biggest first; faces.js and composer.js).
+  function sit(x, rel, iw, ih, boxes) {
+    const F = shape(x), own = obj(x.crops)[rel] || null, whole = x.rels.length < 2 && F[1] > F[0] * 1.1 && !/^(story|cover)$/.test(toOf(x)) && iw > ih * 1.05;
+    return crop(F, iw, ih, own || (whole ? null : onPeople(F, iw, ih, boxes)), whole);
+  }
+  function onPeople(F, iw, ih, boxes) {
+    if (!Array.isArray(boxes) || !boxes.length) return null;
+    const big = boxes.filter(b => b.w * b.h > boxes[0].w * boxes[0].h * .25), l = boxes.length === 1 || !big.length ? [boxes[0]] : big, x1 = Math.min(...l.map(b => b.x)), y1 = Math.min(...l.map(b => b.y)), x2 = Math.max(...l.map(b => b.x + b.w)), y2 = Math.max(...l.map(b => b.y + b.h));
+    return { zoom: 1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 + .1 / Math.max(F[0] / F[1] * ih / iw, 1) };
+  }
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  Object.assign(out, { merge, usedLine, standing, shape, sit, ymd, archive, place, color, labelDefs, labelsOn, TO, FORMATS, toOf, postTo, sig, history, postState, lastNote, byDate, crop, apply, client, clientOf, dueOf, pickOf, base, state, tally, csv, photos, sideOf, SNEAK, obj });
 })(typeof window === 'undefined' ? module.exports : (window.Lists = {}));

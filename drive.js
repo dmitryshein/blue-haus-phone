@@ -132,7 +132,8 @@
   let queue = store.get(QUEUE); if (!Array.isArray(queue)) queue = [];
   const FIELDS = 'id,name,headRevisionId,modifiedTime,capabilities(canEdit)';
   const find = async l => (await list(`'${q(l.dir)}' in parents and name='${q(l.name)}'`, FIELDS)).sort((a, b) => String(b.modifiedTime).localeCompare(String(a.modifiedTime)))[0] || null;
-  function parse(t, name) { let v = null; try { v = JSON.parse(t); } catch { /* below */ } if (!v || typeof v !== 'object' || Array.isArray(v)) throw err(`${name} can’t be read right now, so nothing was saved over it.`, { unread: true }); return v; }
+  const sheet = name => /\.csv$/.test(name); // the Used list is a sheet: here it's { t: its text }
+  function parse(t, name) { if (sheet(name)) { if (/^\W*date\b/.test(t)) return { t }; throw err(`${name} can’t be read right now, so nothing was saved over it.`, { unread: true }); } let v = null; try { v = JSON.parse(t); } catch { /* below */ } if (!v || typeof v !== 'object' || Array.isArray(v)) throw err(`${name} can’t be read right now, so nothing was saved over it.`, { unread: true }); return v; }
   async function newest(l) {
     let f = await find(l);
     // Google's list can be a moment behind on a file that was only just made.
@@ -144,9 +145,10 @@
     throw err('That list keeps changing. Trying again in a moment.', { offline: true });
   }
   async function write(l, id, value) {
-    const body = JSON.stringify(value, null, 1), F = 'fields=id,headRevisionId&supportsAllDrives=true', U = 'https://www.googleapis.com/upload/drive/v3/files';
-    if (id) return (await call(`${U}/${encodeURIComponent(id)}?uploadType=media&${F}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body })).json();
-    const b = 'bh' + Math.random().toString(36).slice(2), form = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: l.name, parents: [l.dir], mimeType: 'application/json' })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`;
+    const body = sheet(l.name) ? value.t : JSON.stringify(value, null, 1), type = sheet(l.name) ? 'text/csv' : 'application/json', F = 'fields=id,headRevisionId&supportsAllDrives=true', U = 'https://www.googleapis.com/upload/drive/v3/files';
+    if (id) return (await call(`${U}/${encodeURIComponent(id)}?uploadType=media&${F}`, { method: 'PATCH', headers: { 'Content-Type': type }, body })).json();
+    if (l.only) throw err('That list isn’t in the archive yet.');
+    const b = 'bh' + Math.random().toString(36).slice(2), form = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: l.name, parents: [l.dir], mimeType: type })}\r\n--${b}\r\nContent-Type: ${type}\r\n\r\n${body}\r\n--${b}--`;
     return (await call(`${U}?uploadType=multipart&${F}`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body: form })).json();
   }
   // Puts the changes into Drive's newest version. Drive can't say "only if nobody else saved", so it's
@@ -182,10 +184,12 @@
   const keep = () => { if (!store.set(QUEUE, queue.length ? queue : null)) say('This phone has no room to keep changes. Leave the app open until it says Saved.'); };
   let problem = '', busy = false, timer = null, again = 0;
   const say = t => { problem = t || ''; on.saving({ left: queue.length, busy, problem }); };
-  const addList = (name, dir, file) => { const l = lists.get(name); if (!l || l.dir !== dir || l.name !== file) lists.set(name, { dir, name: file, has: null, shown: null }); };
+  // only: a list this phone never starts by itself, if it isn't there.
+  const addList = (name, dir, file, only) => { const l = lists.get(name); if (!l || l.dir !== dir || l.name !== file) lists.set(name, { dir, name: file, only, has: null, shown: null }); };
   // The list as it should look now: Drive's version with this phone's changes in it.
   function value(name) { const l = lists.get(name); if (!l || !l.has) return {}; if (!l.shown) { l.shown = clone(l.has.value); Lists.apply(l.shown, mineOf(name)); } return l.shown; }
   async function load(name) { const l = lists.get(name), was = l.has; await newest(l); if (l.has !== was) l.shown = null; return value(name); }
+  // `after`: another change this one has to wait for (its n), also when that's in another list.
   function change(name, c, soon = 700) {
     const x = { ...c, list: name, at: new Date().toISOString(), n: `${Date.now()}${Math.random().toString(36).slice(2, 6)}` };
     value(name); queue.push(x); keep(); const l = lists.get(name); if (l && l.shown) Lists.apply(l.shown, [x]);
@@ -197,7 +201,7 @@
     busy = true; say('');
     let fail = null;
     for (const name of new Set(queue.map(c => c.list))) {
-      const l = lists.get(name), mine = mineOf(name); if (!l) continue; // its list isn't known yet, for example right after opening
+      const l = lists.get(name), all = mineOf(name), hold = all.findIndex(c => c.after && queue.some(x => x.n === c.after)), mine = hold < 0 ? all : all.slice(0, hold); if (!l || !mine.length) continue; // its list isn't known yet, for example right after opening
       try { await save(l, mine); const done = new Set(mine.map(c => c.n)); queue = queue.filter(c => !done.has(c.n)); keep(); l.shown = null; } catch (e) { fail = e; }
     }
     busy = false; again = fail ? again + 1 : 0;
@@ -226,5 +230,5 @@
   async function move(id, from, to) { await call(at(id, { addParents: to, removeParents: from, fields: 'id,parents' }), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
   const folder = async (parent, name) => (await call(at('', { fields: 'id,name' }), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parents: [parent], mimeType: FOLDER }) })).json();
 
-  window.Drive = { on, start, signIn, signInOtherWay, signOut, live, store, list, about, inside, child, info, read, text, big, tree, picture, addList, value, load, change, flush, test, move, folder, FOLDER, hint: v => store.set(HINT, v), waiting: () => queue.length, drop: () => { queue = []; keep(); }, way: () => how, until: () => (token ? token.until : 0) };
+  window.Drive = { on, start, signIn, signInOtherWay, signOut, live, store, list, about, inside, child, info, read, text, big, tree, picture, addList, value, load, has: name => { const l = lists.get(name); return !!(l && l.has); }, there: name => { const l = lists.get(name); return !!(l && l.has && l.has.id); }, change, flush, test, move, folder, FOLDER, hint: v => store.set(HINT, v), waiting: () => queue.length, drop: () => { queue = []; keep(); }, way: () => how, until: () => (token ? token.until : 0) };
 })();
