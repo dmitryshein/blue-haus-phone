@@ -52,7 +52,7 @@
   const next = () => { while (running < 3 && line.length) { const j = line.shift(); running++; j().finally(() => { running--; next(); }); } };
   function picture(p) {
     if (!pics.has(p.rel)) {
-      const job = new Promise((ok, no) => { line.push(async () => { try { const id = (await names(p.s.folder)).get(p.rel.split('/').pop().normalize('NFC')); if (!id) throw new Error('That photo isn’t in Drive under this name.'); ok(URL.createObjectURL(await (await Drive.read(id)).blob())); } catch (e) { no(e); } }); });
+      const job = new Promise((ok, no) => { line.push(async () => { try { ok(URL.createObjectURL(await (await Drive.read(await idOf(p))).blob())); } catch (e) { no(e); } }); });
       pics.set(p.rel, job); job.catch(() => pics.delete(p.rel)); next();
     }
     return pics.get(p.rel);
@@ -174,5 +174,8 @@
     $('#ch', s).onclick = e => { const b = e.target.closest('button'); if (!b) return; want = b.dataset.side ? { k: 'all', v: '', side: b.dataset.side } : { ...want, k: b.dataset.k, v: b.dataset.v }; draw(); };
     $('#go', s).onclick = () => { f = want; keep(); UI.shut(); build(); }; draw();
   }
-  window.Rate = { load, home, reset: () => { photos = null; index = null; got = ''; f = null; log = []; list = []; why = ''; for (const p of pics.values()) p.then(u => URL.revokeObjectURL(u), () => {}); pics.clear(); dirs.clear(); [LOG, WANT].forEach(k => Drive.store.set(k, null)); }, retry: () => { if (!open) return; deck.querySelectorAll('[data-again]').forEach(b => b.click()); } };
+  // For the posts: a photo by its path, if it may be shown. null: it may not, or it's gone.
+  const photo = rel => { const p = byRel.get(rel), two = App.people().map(x => x.id); return p && !(two.length > 1 && two.every(w => voted(w, rel) || shootVoted(w, p.s))) ? p : null; };
+  const idOf = async p => { const id = (await names(p.s.folder)).get(p.rel.split('/').pop().normalize('NFC')); if (!id) throw new Error('That photo isn’t in Drive under this name.'); return id; };
+  window.Rate = { photo, picture, idOf, ready: () => !!photos, why: () => why, load, home, reset: () => { photos = null; index = null; got = ''; f = null; log = []; list = []; why = ''; for (const p of pics.values()) p.then(u => URL.revokeObjectURL(u), () => {}); pics.clear(); dirs.clear(); [LOG, WANT].forEach(k => Drive.store.set(k, null)); }, retry: () => { if (!open) return; deck.querySelectorAll('[data-again]').forEach(b => b.click()); } };
 })();

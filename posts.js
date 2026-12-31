@@ -1,0 +1,133 @@
+// Posts the other person pitched: see one as it will go out, then say yes or no. The same list, the same
+// fingerprint and the same history as on the Mac (src/renderer/posts.js). Building and changing a post, and
+// marking it as posted, stay on the Mac.
+(() => {
+  const { $, esc, n, icon, toast } = UI, { TO, FORMATS, toOf, postTo, sig, history, lastNote } = Lists;
+  const NO = ['Another photo', 'Another caption', 'Too much like the last one', 'Not now'], STATE = { ready: 'Ready', mine: 'Your turn', theirs: '', draft: 'Draft', aside: 'Set aside' };
+  let known = false, why = '', at = '', shown = '', busy = false, aside = false;
+
+  async function load() { try { await Drive.load('plan'); known = true; why = ''; } catch (e) { why = e.tap ? '' : e.message; } }
+  const list = () => { const l = known ? Drive.value('plan').posts : null; return Lists.byDate((Array.isArray(l) ? l : []).filter(x => x && x.id && Array.isArray(x.rels) && x.rels.length)); };
+  const get = id => list().find(x => x.id === id), state = x => Lists.postState(x, App.me(), App.them()), P = () => App.nameOf(App.them());
+  const label = x => (postTo(x) || { label: 'No place yet' }).label, brief = x => label(x).replace(' Business Profile', ''), side = x => x.side || Lists.obj((Rate.photo(x.rels.find(Rate.photo)) || {}).s).side || 'weddings';
+  const clock = t => { const [h, m] = String(t).split(':').map(Number); return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'AM' : 'PM'}`; }, cap = s => s[0].toUpperCase() + s.slice(1);
+  const when = x => (x.date ? `${cap(UI.day(x.date))}${x.time ? ` at ${clock(x.time)}` : ''}` : '');
+  const lost = x => x.rels.filter(r => !Rate.photo(r));
+  const stateName = x => STATE[state(x)] || `Waiting for ${P()}`;
+
+  // ---------- small pictures for the rows ----------
+  const small = new Map();
+  function thumb(rel) {
+    const p = Rate.photo(rel); if (!p) return Promise.reject(new Error('not shown'));
+    if (!small.has(rel)) { const job = Rate.idOf(p).then(id => Drive.info(id, 'id,thumbnailLink')).then(f => Drive.picture(f, 240, { light: true })).catch(() => Rate.picture(p)); small.set(rel, job); job.catch(() => small.delete(rel)); }
+    return small.get(rel);
+  }
+  function wire(el) {
+    el.querySelectorAll('[data-p]').forEach(b => {
+      const x = get(b.dataset.p), c = $('.cover', b), rel = x && x.rels.find(Rate.photo); if (!x) return; b.onclick = () => open(x.id);
+      if (rel) thumb(rel).then(u => { if (c.isConnected && !c.firstChild) { const i = new Image(); i.referrerPolicy = 'no-referrer'; i.alt = ''; i.onerror = () => { i.remove(); small.delete(rel); }; i.src = u; c.append(i); } }, () => {});
+    });
+  }
+  const row = (x, title, sub, late) => `<button class="row" data-p="${esc(x.id)}"><span class="cover"></span><span class="grow"><b>${esc(title || x.name || 'Untitled post')}${side(x) === 'headshots' ? ' <em>Headshots</em>' : ''}</b><small class="${late ? 'late' : ''}">${sub}</small></span></button>`;
+  const line = x => `<span class="st"><i class="${state(x)}"></i>${esc([when(x), stateName(x), brief(x)].filter(Boolean).join(' · '))}</span>`;
+
+  // ---------- all of them, by whose turn it is ----------
+  const page = () => UI.go({ show: all, name: 'posts' });
+  function all() {
+    const by = { mine: [], ready: [], theirs: [], draft: [], aside: [] }; list().forEach(x => by[state(x)].push(x));
+    const part = (k, title) => (by[k].length ? `<section><h2>${title}</h2>${by[k].map(x => row(x, '', esc([brief(x), when(x)].filter(Boolean).join(' · ')))).join('')}</section>` : '');
+    $('#app').innerHTML = `<div class="page"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><h1 class="grow">Posts</h1></header>
+      ${why ? `<p class="soft">${esc(why)}</p>` : ''}${part('mine', 'Waiting for you')}${part('ready', 'Ready to post')}${part('theirs', `Waiting for ${esc(P())}`)}${known && !list().length ? '<p class="soft">No posts yet. They’re made on a Mac.</p>' : ''}
+      ${by.draft.length ? `<p class="soft">${n(by.draft.length, 'draft')} not pitched yet. You finish ${by.draft.length === 1 ? 'it' : 'them'} on a Mac.</p>` : ''}${by.aside.length ? `<button class="big alt" id="asides" aria-expanded="${aside}">${aside ? 'Hide' : 'Show'} ${by.aside.length} set aside</button>${aside ? part('aside', 'Set aside') : ''}` : ''}</div>`;
+    $('#back').onclick = UI.back; if ($('#asides')) $('#asides').onclick = () => { const y = scrollY; aside = !aside; all(); scrollTo(0, y); }; wire($('#app'));
+  }
+
+  // ---------- one post ----------
+  function open(id) { at = id; shown = ''; UI.go({ show: () => { at = id; shown = ''; paint(); }, hide: () => { at = shown = ''; }, name: 'post' }); load().then(() => { if (at === id) paint(); }); }
+  const ago = d => { const k = UI.day(String(d).length > 10 ? local(d) : d); return k === 'today' || k === 'yesterday' ? k : `on ${k}`; };
+  const local = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const both = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
+  function status(x) {
+    const st = state(x), e = history(x).filter(y => y.do === 'pitch' || y.do === 'back').pop();
+    if (st === 'aside') return `${x.aside.by === App.me() ? 'You' : App.nameOf(x.aside.by)} set this aside ${ago(x.aside.at)}`;
+    if (st === 'ready') return x.ok && x.ok[App.me()] && x.ok[App.them()] && !(x.forced && x.forced.sig === sig(x)) ? 'You both said yes. Once it’s up, mark it as posted on a Mac.' : 'It goes out without a yes from both of you.';
+    if (st === 'mine') return e ? `${P()} ${e.do === 'back' ? 'pitched it back' : 'pitched this'} ${ago(e.at)}${(e.what || []).length ? `: ${both(e.what)}` : ''}` : `${P()} said yes`;
+    if (st === 'theirs') return `You said yes. Waiting for ${P()}.`;
+    return e ? 'Changed since it was pitched, and not pitched again yet.' : 'A draft, not pitched yet.';
+  }
+  const BUTTONS = { learn: 'Learn more', book: 'Book', call: 'Call now', signup: 'Sign up', order: 'Order online', shop: 'Shop' };
+  function words(x) {
+    const to = toOf(x), t = v => String(v || '').trim(), part = (k, v) => (t(v) ? `${k ? `<h3>${k}</h3>` : ''}<p class="words">${esc(t(v))}</p>` : '');
+    const offer = to === 'google' && (x.kind === 'offer' || x.kind === 'event');
+    return `${to === 'pin' || offer ? part('Title', x.title) : ''}${part({ pin: 'Description', google: 'Text' }[to] || 'Caption', x.caption) || (to === 'story' || to === 'cover' ? '' : '<p class="soft">No words yet.</p>')}${offer && x.start ? part('Dates', `${UI.day(x.start)} to ${x.end ? UI.day(x.end) : ''}`) : ''}${x.kind === 'offer' ? part('Offer code', x.code) : ''}${to === 'google' && BUTTONS[x.button] ? part('Button', BUTTONS[x.button]) : ''}${part('Link', x.link)}${to === 'pin' ? part('Board', x.board) : ''}`;
+  }
+  function paint() {
+    if (!at || UI.top().name !== 'post' || !App.me()) return;
+    const x = get(at); if (!x) { if (known && !why) { at = ''; UI.back(); toast('That post isn’t in the list anymore. It may be posted already.'); } return; }
+    // Drawn again only when something's different, so nothing jumps while you're looking.
+    const st = state(x), gone = Rate.ready() ? lost(x).length : 0, now = JSON.stringify([x, st, gone, Rate.ready(), Rate.why()]); if (now === shown && $('#strip')) return;
+    const keep = shown && $('#strip') ? [$('#strip').scrollLeft, scrollY] : [0, 0]; shown = now;
+    const note = st === 'ready' ? null : lastNote(x), k = x.rels.length;
+    $('#app').innerHTML = `<div class="page post"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow"><h1>${esc(x.name || 'Untitled post')}</h1><p>${esc([label(x), when(x) || 'no day yet', side(x) === 'headshots' ? 'Headshots' : ''].filter(Boolean).join(' · '))}</p></div></header>
+      <div class="strip ${k > 1 ? '' : 'lone'}" id="strip">${x.rels.map((r, i) => `<button class="frame" data-f="${i}" aria-label="Photo ${i + 1} of ${k}, look closer"></button>`).join('')}</div>${k > 1 ? `<p id="nth">1 of ${k}</p>` : ''}
+      <p class="soft" id="stat">${esc(status(x))}</p>${note ? `<div class="said-by">“${esc(note.note)}”<small>${note.by === App.me() ? 'You' : esc(App.nameOf(note.by))}, ${esc(ago(note.at))}</small></div>` : ''}
+      ${gone ? `<p class="note bad">${icon('x')}<span>${n(gone, 'photo')} can’t be used anymore, so it can’t go out like this. Take ${gone === 1 ? 'it' : 'them'} out on a Mac.</span></p>` : ''}${!Rate.ready() && Rate.why() ? `<p class="note bad">${icon('x')}<span>${esc(Rate.why())}</span></p>` : ''}
+      ${words(x)}${App.saves() || (st !== 'mine' && st !== 'aside') ? '' : '<p class="soft">Saving is off on this phone, so this is only to look at.</p>'}
+      ${App.saves() && st === 'mine' ? `<div class="foot two"><button class="big alt" id="no">No</button><button class="big" id="yes" data-off="${gone || !Rate.ready() ? 1 : 0}">Yes, approve</button></div>` : App.saves() && st === 'aside' ? `<div class="foot"><button class="big alt" id="bring">Bring it back</button></div>` : ''}</div>`;
+    $('#back').onclick = UI.back; if ($('#yes')) { $('#yes').onclick = () => answer(x, 'ok'); $('#no').onclick = () => no(x); } if ($('#bring')) $('#bring').onclick = () => answer(x, 'bring');
+    press(); frames(x); $('#strip').scrollLeft = keep[0]; scrollTo(0, keep[1]); nth();
+  }
+
+  // While it's looking at Drive's newest version, only the buttons say so: the photos stay as they are.
+  function press() { document.querySelectorAll('.post .foot button').forEach(b => { b.disabled = busy || b.dataset.off === '1'; }); if ($('#yes')) $('#yes').textContent = busy ? 'Saving' : 'Yes, approve'; }
+
+  // ---------- the photos, in the shape they go out in ----------
+  let fit = () => {}, nth = () => {};
+  function frames(x) {
+    const strip = $('#strip'), els = [...strip.children], t = postTo(x), look = Lists.obj(x.look), F = FORMATS[look.format] || FORMATS[t ? t.formats[0] : 'portrait'], many = els.length > 1, asked = new Set();
+    fit = () => { if (!strip.isConnected) return; const room = strip.clientWidth - 2 * parseFloat(getComputedStyle(strip).paddingLeft), h = Math.min(innerHeight * .52, 620), w = Math.min(room * (many ? .88 : 1), h * F[0] / F[1]); els.forEach(e => { e.style.width = `${w}px`; e.style.height = `${w * F[1] / F[0]}px`; }); };
+    const show = i => {
+      const e = els[i], rel = x.rels[i]; if (!e || asked.has(i) || !Rate.ready()) return; asked.add(i);
+      const p = Rate.photo(rel); if (!p) { e.innerHTML = '<p>This photo can’t be used anymore</p>'; e.disabled = true; return; }
+      e.innerHTML = '<div class="spin"></div>';
+      Rate.picture(p).then(async u => {
+        const im = new Image(); im.alt = `${p.s.type}${p.s.area ? ', ' + p.s.area : ''}`; im.draggable = false; im.src = u; await im.decode().catch(() => {}); if (!im.naturalWidth) throw new Error('That photo can’t be opened.');
+        const c = Lists.obj(x.crops)[rel], tall = F[1] > F[0] * 1.1 && !/^(story|cover)$/.test(toOf(x)), [l, tp, w, h] = Lists.crop(F, im.naturalWidth, im.naturalHeight, c, !many && tall && im.naturalWidth > im.naturalHeight);
+        Object.assign(im.style, { left: `${l * 100}%`, top: `${tp * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` }); e.innerHTML = ''; e.classList.add('on'); if (/^(black|cream)$/.test(look.bg)) e.classList.add(look.bg);
+        if (look.bg === 'blur' && (w < .999 || h < .999)) { const far = im.cloneNode(); far.className = 'far'; far.alt = ''; Object.assign(far.style, { left: '-8%', top: '-8%', width: '116%', height: '116%', objectFit: 'cover' }); e.append(far); }
+        e.append(im); e.onclick = () => UI.view(u, im.alt);
+      }).catch(er => { asked.delete(i); if (e.isConnected) { e.innerHTML = `<p>${esc(er.message)} Tap to try again.</p>`; e.onclick = () => show(i); } });
+    };
+    // Which one you're on, and only the photos on screen, plus the next one or two, are fetched.
+    nth = () => {
+      if (!strip.isConnected) return; const l = strip.scrollLeft, w = strip.clientWidth, x0 = e => e.offsetLeft - strip.offsetLeft, off = e => Math.abs(x0(e) + e.offsetWidth / 2 - l - w / 2);
+      const i = l < 4 ? 0 : l > strip.scrollWidth - w - 4 ? els.length - 1 : els.reduce((b, e, k) => (off(e) < off(els[b]) ? k : b), 0); if ($('#nth')) $('#nth').textContent = `${i + 1} of ${els.length}`;
+      els.forEach((e, k) => { if (x0(e) < l + w + e.offsetWidth * 1.2 && x0(e) + e.offsetWidth > l - e.offsetWidth * 1.2) show(k); });
+    };
+    strip.onscroll = () => nth(); fit();
+  }
+  addEventListener('resize', () => { fit(); nth(); });
+
+  // ---------- yes and no ----------
+  function no(x) {
+    const s = UI.open(`<h2>Not this one?</h2><div class="chips">${NO.map(t => `<button data-say="${esc(t)}">${esc(t)}</button>`).join('')}</div><textarea id="text" rows="3" maxlength="400" placeholder="A few words for ${esc(P())}, or leave it empty"></textarea><button class="big" id="set">Say no</button><p class="soft">It’s set aside, not deleted. To change it instead, open it on a Mac and pitch it back.</p>`), t = $('#text', s);
+    s.querySelectorAll('[data-say]').forEach(b => { b.onclick = () => { const v = t.value.trim(); t.value = v ? `${v.replace(/[.,]$/, '')}, ${b.dataset.say.toLowerCase()}` : b.dataset.say; }; });
+    $('#set', s).onclick = () => { const note = t.value.replace(/\s+/g, ' ').trim(); UI.shut(); answer(x, 'pass', note); };
+  }
+  async function answer(x, what, note = '') {
+    if (busy) return; busy = true; press();
+    // Drive's newest version first: a yes is only for what you were looking at. Without a connection it's
+    // checked again when it's saved.
+    await Promise.race([load(), new Promise(ok => { setTimeout(ok, 6000); })]); busy = false; press(); if (!App.me()) return; const now = get(x.id), was = { ok: Lists.obj(x.ok)[App.me()], aside: x.aside };
+    if (now && sig(now) !== sig(x)) { paint(); toast('It was changed while you were looking. Have another look.'); return; }
+    if (!now || state(now) !== (what === 'bring' ? 'aside' : 'mine')) { paint(); if (now) toast('That’s settled already.'); return; }
+    const eid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, d = { id: x.id, eid, was };
+    Drive.change('plan', { op: 'say', id: x.id, who: App.me(), what, sig: sig(x), note, eid }, 300);
+    if (at === x.id) { if (what === 'bring') paint(); else UI.back(); }
+    toast({ ok: 'Approved. It’s ready to post.', pass: `Set aside. ${P()} sees it${note ? ', with your note' : ''}.`, bring: 'It’s back in Posts' }[what], 'Undo', () => { Drive.change('plan', { op: 'unsay', id: d.id, who: App.me(), eid, was }, 300); again(); App.home(); toast('Undone'); });
+  }
+
+  // Something new came in: show it where you are.
+  function again() { const s = UI.top(), y = scrollY; if (!s) return; if (s.name === 'posts') { all(); scrollTo(0, y); } else if (s.name === 'post' && !busy && !UI.typing()) paint(); }
+  window.Posts = { load, list, state, row, line, label: brief, when, wire, open, page, again, known: () => known, why: () => why, reset: () => { known = false; why = at = shown = ''; small.clear(); } };
+})();

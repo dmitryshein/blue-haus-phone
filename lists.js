@@ -43,6 +43,25 @@
       if (Object.keys(e).length) o[folder] = e; else delete o[folder];
       return true;
     },
+    // Your yes or no to a pitched post, or bringing one back. It only counts for the version you were
+    // looking at: if the other person changed the post since, nothing happens and it waits for you again.
+    say(plan, { id, who, what, sig: seen, note, eid, at }) {
+      const l = Array.isArray(plan.posts) ? plan.posts : [], k = l.findIndex(x => x.id === id), x = l[k];
+      if (!x || (x.log || []).some(e => e.id === eid) || sig(x) !== seen || (what === 'ok' ? said(x, who) : what === 'pass' ? !!x.aside : !x.aside)) return false;
+      const e = { id: eid, at, by: who, do: what }; if (note) e.note = note;
+      l[k] = { ...x, ...(what === 'ok' ? { ok: { ...obj(x.ok), [who]: { sig: seen, at } } } : { aside: what === 'pass' ? { by: who, at } : null }), log: [...history(x), e].slice(-30) };
+      return true;
+    },
+    // Undo of exactly that, leaving alone whatever happened since.
+    unsay(plan, { id, who, eid, was }) {
+      const l = Array.isArray(plan.posts) ? plan.posts : [], k = l.findIndex(x => x.id === id), x = l[k], e = x && (x.log || []).find(y => y.id === eid);
+      if (!e) return false;
+      const y = l[k] = { ...x, log: x.log.filter(z => z !== e) };
+      if (e.do === 'ok' && obj(obj(x.ok)[who]).at === e.at) { y.ok = { ...x.ok }; if (was.ok) y.ok[who] = was.ok; else delete y.ok[who]; }
+      if (e.do === 'pass' && obj(x.aside).at === e.at) y.aside = null;
+      if (e.do === 'bring' && !x.aside) y.aside = was.aside;
+      return true;
+    },
   };
   function apply(value, changes) { let hit = false; for (const c of changes) if (OPS[c.op](value, c)) hit = true; return hit; }
 
@@ -126,5 +145,48 @@
     return list.sort((a, b) => b.s.date.localeCompare(a.s.date) || a.i - b.i);
   }
 
-  Object.assign(out, { apply, client, clientOf, dueOf, pickOf, base, state, tally, csv, photos, sideOf, SNEAK, obj });
+  // ---------- posts: where one goes, and whose turn it is (src/renderer/posts.js) ----------
+  const TO = {
+    post: { place: 'instagram', label: 'Instagram post', formats: ['portrait', 'tall', 'square', 'landscape'] }, story: { place: 'instagram', label: 'Instagram Story', formats: ['story'] }, cover: { place: 'instagram', label: 'Reel cover', formats: ['reel'] },
+    pin: { place: 'pinterest', label: 'Pinterest pin', formats: ['pin'] }, google: { place: 'google', label: 'Google Business Profile', formats: ['gwide', 'gsquare'] },
+  };
+  const FORMATS = { portrait: [1080, 1350], tall: [1080, 1440], square: [1080, 1080], landscape: [1080, 566], story: [1080, 1920], reel: [1080, 1920], pin: [1000, 1500], gwide: [1200, 900], gsquare: [1200, 1200] };
+  const toOf = x => ('to' in x ? x.to || '' : 'post'), postTo = x => TO[toOf(x)] || null;
+  // The fingerprint both of you say yes to. It has to come out exactly like on the Mac.
+  const CONTENT = ['to', 'rels', 'look', 'crops', 'alts', 'caption', 'title', 'link', 'board', 'button', 'kind', 'start', 'end', 'code'];
+  const sorted = v => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => [k, sorted(v[k])])) : v);
+  function norm(x, k) {
+    let v = k === 'to' ? toOf(x) : x[k];
+    if (typeof v === 'string') v = v.trim();
+    if (k === 'look' && v) { const f = postTo(x) ? postTo(x).formats[0] : ''; if ((v.format || f) === f && (v.bg || 'white') === 'white') v = null; }
+    if (k === 'crops' || k === 'alts') v = v && Object.fromEntries(Object.entries(v).filter(([r]) => (x.rels || []).includes(r)));
+    if (k === 'kind' && v === 'update') v = null;
+    if (!v || (typeof v === 'object' && !Object.keys(v).length)) return 0;
+    return sorted(v);
+  }
+  function hash(str) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  }
+  const sig = x => hash(JSON.stringify(CONTENT.map(k => norm(x, k)))), said = (x, who) => !!(x.ok && x.ok[who] && x.ok[who].sig === sig(x));
+  const history = x => (x.log || []).slice().sort((a, b) => (a.at || '').localeCompare(b.at || ''));
+  // mine: waiting for you. theirs: waiting for your partner. ready: you both said yes.
+  function postState(x, me, them) {
+    if (x.aside) return 'aside';
+    const a = said(x, me), b = said(x, them);
+    return (a && b) || (x.forced && x.forced.sig === sig(x)) ? 'ready' : b ? 'mine' : a ? 'theirs' : 'draft';
+  }
+  const lastNote = x => { const e = history(x).filter(y => /^(pitch|back|pass)$/.test(y.do)).pop(); return e && e.note ? e : null; };
+  // Posts with a day first, in that order; then the rest in the order they were put.
+  const byDate = l => l.map((x, k) => ({ x, k })).sort((a, b) => (a.x.date || '9').localeCompare(b.x.date || '9') || (a.x.time || '99').localeCompare(b.x.time || '99') || a.k - b.k).map(y => y.x);
+  // Where a photo sits in its frame (composer.js, draw): left, top, width and height, as parts of the frame.
+  function crop([W, H], iw, ih, c, whole) {
+    if (c ? c.fit : whole) { const s = Math.min(W / iw, H / ih) * Math.min(c && c.zoom || 1, 1), w = iw * s, h = ih * s; return [(W - w) / 2 / W, (H - h) / 2 / H, w / W, h / H]; }
+    const { zoom = 1, cx = .5, cy = .5 } = c || {}, s = Math.max(W / iw, H / ih) * zoom, w = iw * s, h = ih * s, at = (F, d, m) => Math.min(0, Math.max(F - d, F / 2 - m * d));
+    return [at(W, w, cx) / W, at(H, h, cy) / H, w / W, h / H];
+  }
+
+  Object.assign(out, { TO, FORMATS, toOf, postTo, sig, history, postState, lastNote, byDate, crop, apply, client, clientOf, dueOf, pickOf, base, state, tally, csv, photos, sideOf, SNEAK, obj });
 })(typeof window === 'undefined' ? module.exports : (window.Lists = {}));

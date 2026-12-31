@@ -4,17 +4,17 @@
 (() => {
   const { $, esc, n, icon, toast } = UI, S = Drive.store, TRIED = 'bh.saves';
   let A = null, going = false, stage = '', fault = '', seen = 0;
-  const T = { find: 0, save: 0, edits: 0, lists: 0 };
+  const T = { find: 0, save: 0, edits: 0, lists: 0, posts: 0 };
   const isHome = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
   // ---------- signing in ----------
   function door(say) {
     const back = !!S.get('bh.account');
-    $('#app').innerHTML = `<div class="door"><img src="icon-180.png" alt="" width="84" height="84"><h1>${back ? 'Welcome back' : 'Blue Haus'}</h1><p>${back ? 'Google asks for a tap every hour or so.' : 'Check edits and rate photos from your phone.'}</p>${say ? `<p class="note fix">${esc(say)}</p>` : ''}<div class="foot"><button class="big" id="in">${back ? 'Go on' : 'Sign in with Google'}</button><button class="link" id="other" ${say ? '' : 'hidden'}>Try another way</button></div></div>`;
+    $('#app').innerHTML = `<div class="door"><img src="icon-180.png" alt="" width="84" height="84"><h1>${back ? 'Welcome back' : 'Blue Haus'}</h1><p>${back ? 'Google asks for a tap every hour or so.' : 'Edits, posts and stars, from your phone.'}</p>${say ? `<p class="note fix">${esc(say)}</p>` : ''}<div class="foot"><button class="big" id="in">${back ? 'Go on' : 'Sign in with Google'}</button><button class="link" id="other" ${say ? '' : 'hidden'}>Try another way</button></div></div>`;
     $('#in').onclick = () => { $('#other').hidden = false; Drive.signIn(); }; $('#other').onclick = Drive.signInOtherWay;
   }
   function busyDoor(text) { stage = text; $('#app').innerHTML = `<div class="door"><img src="icon-180.png" alt="" width="84" height="84"><div class="spin"></div><p id="stage">${esc(text)}</p></div>`; }
-  function stuck(text) { $('#app').innerHTML = `<div class="door"><img src="icon-180.png" alt="" width="84" height="84"><h1>That didn’t work</h1><p>${esc(text)}</p><div class="foot"><button class="big" id="again">Try again</button><button class="link" id="out">Use another Google account</button></div></div>`; $('#again').onclick = enter; $('#out').onclick = leave; }
+  function stuck(text) { $('#app').innerHTML = `<div class="door"><img src="icon-180.png" alt="" width="84" height="84"><h1>That didn’t work</h1><p>${esc(text)}${Drive.waiting() ? ` ${n(Drive.waiting(), 'change')} ${Drive.waiting() === 1 ? 'is' : 'are'} safe on this phone.` : ''}</p><div class="foot"><button class="big" id="again">Try again</button><button class="link" id="out">Use another Google account</button></div></div>`; $('#again').onclick = enter; $('#out').onclick = leave; }
   Drive.on.refused = why => { if (A) toast(why, 'Try again', () => Drive.signIn()); else door(why); };
   Drive.on.signed = () => { bar(); enter(); };
   Drive.on.ended = () => { if (A) bar(); else if (!going) door(); };
@@ -36,7 +36,7 @@
     const people = (await Drive.inside(rf.id, 'id,name,owners(permissionId)')).filter(f => /^[a-z]+\.json$/.test(f.name)).map(f => ({ id: f.name.slice(0, -5), owner: owner(f) }));
     people.forEach(p => { p.name = p.id[0].toUpperCase() + p.id.slice(1); });
     const mine = people.filter(p => p.owner && p.owner === me.permissionId), who = mine.length === 1 ? mine[0].id : S.get('bh.who');
-    people.forEach(p => Drive.addList('rate:' + p.id, rf.id, p.id + '.json')); Drive.addList('edits', top._Selects, '_approvals.json');
+    people.forEach(p => Drive.addList('rate:' + p.id, rf.id, p.id + '.json')); Drive.addList('edits', top._Selects, '_approvals.json'); Drive.addList('plan', top._Selects, '_plan.json');
     Drive.hint(me.emailAddress || ''); T.find = performance.now() - t;
     return { account: me.permissionId, people, who: people.some(p => p.id === who) ? who : '', first: people.filter(p => p.owner && p.owner === owner(root)).map(p => p.id), dirs: { sys: top._System, sel: top._Selects, shoots: top.Shoots, edit: top['Ona To Edit'], done: '' }, saves: false };
   }
@@ -44,7 +44,7 @@
   async function enter() {
     if (going) return; going = true; fault = '';
     try {
-      if (A) { const now = await find(); if (now === A) { going = false; refresh(true); return; } Edits.reset(); Rate.reset(); A = null; location.replace(location.pathname); return; }
+      if (A) { const now = await find(); if (now === A) { going = false; refresh(true); return; } Edits.reset(); Rate.reset(); Posts.reset(); A = null; location.replace(location.pathname); return; }
       busyDoor('Finding the archive'); A = await find();
       if (!A.who) A.who = await whois();
       if (S.get(TRIED) === A.account) A.saves = true; else await trySaving();
@@ -56,23 +56,28 @@
     busyDoor('Checking that this phone can save');
     try { T.save = await Drive.test(A.dirs.sel); A.saves = true; S.set(TRIED, A.account); } catch (e) { if (e.tap || e.offline) throw e; A.saves = false; fault = `This phone can’t save yet: ${e.message}`; }
   }
-  function leave() { Drive.signOut(); Drive.drop(); Edits.reset(); Rate.reset(); ['bh.who', TRIED].forEach(k => S.set(k, null)); location.replace(location.pathname); }
+  function leave() { Drive.signOut(); Drive.drop(); Edits.reset(); Rate.reset(); Posts.reset(); ['bh.who', TRIED].forEach(k => S.set(k, null)); location.replace(location.pathname); }
 
   // ---------- the first screen ----------
-  const hello = () => { const h = new Date().getHours(); return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
+  // Today: the same line as on the Macs, what's waiting for you, stars, this week's posts and how the edits are going.
   function home() {
     if (UI.top().name !== 'home') return;
-    $('#app').innerHTML = `<div class="page"><header class="top"><div class="grow"><p>${esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</p><h1>${hello()}, ${esc(nameOf(A.who))}${hello() === 'Still up' ? '?' : ''}</h1></div><button class="round me" id="me" aria-label="Settings">${esc(nameOf(A.who)[0])}</button></header>${fault ? `<p class="note fix">${esc(fault)}</p>` : ''}<section id="hrate"></section><section id="hedits"></section></div>`;
-    $('#me').onclick = settings; Rate.home($('#hrate')); Edits.home($('#hedits'));
+    $('#app').innerHTML = `<div class="page"><header class="top"><div class="grow"><p>${esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</p><h1>${esc(Greetings.of(nameOf(A.who)))}</h1></div><button class="round me" id="me" aria-label="Settings">${esc(nameOf(A.who)[0])}</button></header>${fault ? `<p class="note fix">${esc(fault)}</p>` : ''}<p id="hsum"></p><section id="hyou"></section><section id="hrate"></section><section id="hweek"></section><section id="hedits"></section></div>`;
+    $('#me').onclick = settings; Rate.home($('#hrate')); draw();
   }
+  // Only what's different is drawn again.
+  function draw() { if (UI.top().name !== 'home' || !$('#hyou')) return; Today.draw(); Edits.home($('#hedits'), Today.shown()); }
   const part = (id, fn) => { if (UI.top().name === 'home' && $(id)) fn($(id)); };
   async function refresh(force) {
     if (!A || !Drive.live() || going || (!force && Date.now() - seen < 45e3)) return;
-    seen = Date.now(); Edits.again(); Rate.retry(); const t = performance.now(), took = k => { if (!T[k]) T[k] = performance.now() - t; };
-    await Promise.all([Edits.load().then(() => { took('edits'); part('#hedits', Edits.home); }), Rate.load().then(() => { took('lists'); part('#hrate', Rate.home); })]);
+    seen = Date.now(); Edits.again(); Rate.retry(); Posts.again(); const t = performance.now(), took = k => { if (!T[k]) T[k] = performance.now() - t; };
+    await Promise.all([Edits.load().then(() => { took('edits'); draw(); }), Posts.load().then(() => { took('posts'); draw(); Posts.again(); }), Rate.load().then(() => { took('lists'); part('#hrate', Rate.home); draw(); Posts.again(); })]);
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-  Drive.on.saving = s => { const d = $('#dot') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'dot' })); d.hidden = !s.problem; d.textContent = s.problem ? `${s.problem} ${s.left ? 'Kept on this phone.' : ''}` : ''; if (A && !Drive.live()) bar(); const l = $('#saved'); if (l) l.textContent = savedText(); };
+  // Back from another app, or the signal is back: what didn't work before is tried again by itself.
+  const back = force => { if (document.hidden) return; if (!A && !going && $('#again')) enter(); else refresh(force); };
+  document.addEventListener('visibilitychange', () => back()); addEventListener('online', () => back(true));
+  let left = 0; // something was saved: what's on screen may have changed with it
+  Drive.on.saving = s => { if (left && !s.left && A && UI.top()) setTimeout(() => { draw(); Posts.again(); }); left = s.left; const d = $('#dot') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'dot' })); d.hidden = !s.problem; d.textContent = s.problem ? `${s.problem} ${s.left ? 'Kept on this phone.' : ''}` : ''; if (A && !Drive.live()) bar(); const l = $('#saved'); if (l) l.textContent = savedText(); };
 
   // ---------- settings ----------
   const savedText = () => (Drive.waiting() ? `${n(Drive.waiting(), 'change')} still to save` : 'Everything is saved');
@@ -85,11 +90,11 @@
   // No names, no addresses, no file names.
   function report() {
     const ua = navigator.userAgent, os = (/(iPhone OS|Android|Mac OS X) ([\d_.]+)/.exec(ua) || []).slice(1).join(' ').replace(/_/g, '.'), s = ms => (ms ? `${(ms / 1000).toFixed(1)} s` : 'not this time');
-    return ['Blue Haus phone app', os || 'unknown phone', `Home Screen: ${isHome ? 'yes' : 'no'}`, `Saving works: ${A.saves ? 'yes' : 'NO'}${T.save ? `, ${s(T.save)}` : ''}`, `Found the archive: ${s(T.find)}`, `Edits: ${s(T.edits)}`, `Photo lists: ${s(T.lists)}`, `Pictures of edits: ${{ plain: 'straight from Google', key: 'with the key' }[Drive.way()] || 'none yet'}`, `Waiting to save: ${Drive.waiting()}`].join('\n');
+    return ['Blue Haus phone app', os || 'unknown phone', `Home Screen: ${isHome ? 'yes' : 'no'}`, `Saving works: ${A.saves ? 'yes' : 'NO'}${T.save ? `, ${s(T.save)}` : ''}`, `Found the archive: ${s(T.find)}`, `Edits: ${s(T.edits)}`, `Photo lists: ${s(T.lists)}`, `Posts: ${s(T.posts)}`, `Pictures of edits: ${{ plain: 'straight from Google', key: 'with the key' }[Drive.way()] || 'none yet'}`, `Waiting to save: ${Drive.waiting()}`].join('\n');
   }
 
   const nameOf = w => ((A && A.people.find(p => p.id === w)) || { name: w ? w[0].toUpperCase() + w.slice(1) : 'your partner' }).name;
-  window.App = { home, nameOf, me: () => A.who, them: () => (A.people.find(p => p.id !== A.who) || {}).id || '', people: () => A.people, dirs: () => A.dirs, saves: () => A.saves,
+  window.App = { home, owner: () => A.first.includes(A.who), nameOf, me: () => A.who, them: () => (A.people.find(p => p.id !== A.who) || {}).id || '', people: () => A.people, dirs: () => A.dirs, saves: () => A.saves,
     // Chosen in the Mac app's Settings. Until someone chooses, it's whoever the archive belongs to.
     approvers: () => { const w = Drive.value('edits')._who; return (w && w.list) || A.first; } };
 

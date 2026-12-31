@@ -31,15 +31,20 @@
   }
 
   // ---------- on the first screen ----------
-  function home(el) {
-    if (!all) { el.innerHTML = `<h2>Edits</h2>${why ? `<p class="soft">${esc(why)}</p>` : '<div class="row ghost"></div><div class="row ghost"></div>'}`; return; }
-    const list = all.filter(c => c.files.length).map(c => ({ c, s: standing(c) })), ready = list.filter(x => x.s.ready), rest = list.filter(x => !x.s.ready), none = all.length - list.length;
-    const row = ({ c, s }) => `<button class="row" data-c="${esc(c.id)}"><span class="cover"></span><span class="grow"><b>${esc(c.client)}${c.sneak ? ' <em>Sneak peeks</em>' : ''}</b><small>${esc(s.line)}</small></span>${c.due ? `<span class="due ${c.due < UI.today() ? 'late' : ''}">Due ${esc(UI.day(c.due))}</span>` : ''}</button>`;
-    el.innerHTML = `${done.map((d, i) => `<div class="row said"><span class="ok">${icon('check')}</span><span class="grow"><b>${esc(d.c.client)}</b><small>Approved</small></span><button class="pill" data-undo="${i}">Undo</button></div>`).join('')}
-      <h2>Ready to check</h2>${ready.map(row).join('') || `<p class="soft">${rest.length ? 'Nothing is all done right now.' : 'No finished edits are waiting.'}</p>`}
-      ${rest.length ? `<h2>Still being edited</h2>${rest.map(row).join('')}` : ''}${none ? `<p class="soft">${n(none, 'more shoot')} ${none === 1 ? 'has' : 'have'} no edits yet.</p>` : ''}${why ? `<p class="soft">${esc(why)}</p>` : ''}`;
+  // Whoever approves finds what's ready under "Waiting for you" (today.js), with the approved ones and their
+  // Undo. Here is the rest. `skip`: the ones that are up there already.
+  const jobs = () => (all || []).filter(c => c.files.length).map(c => ({ c, s: standing(c) }));
+  const row = ({ c, s }, title, line) => `<button class="row" data-c="${esc(c.id)}"><span class="cover"></span><span class="grow"><b>${title || esc(c.client)}${c.sneak ? ' <em>Sneak peeks</em>' : ''}</b><small>${esc(line || s.line)}</small></span>${c.due ? `<span class="due ${c.due < UI.today() ? 'late' : ''}">Due ${esc(UI.day(c.due))}</span>` : ''}</button>`;
+  const said = () => done.map((d, i) => `<div class="row said"><span class="ok">${icon('check')}</span><span class="grow"><b>${esc(d.c.client)}</b><small>Approved</small></span><button class="pill" data-undo="${i}">Undo</button></div>`).join('');
+  function wire(el) {
     el.querySelectorAll('[data-c]').forEach(b => { const c = all.find(x => x.id === b.dataset.c); b.onclick = () => open(c); cover(c, $('.cover', b)); });
     el.querySelectorAll('[data-undo]').forEach(b => { b.onclick = () => undo(done[+b.dataset.undo]); });
+  }
+  function home(el, skip = new Set()) {
+    if (!all) { el.innerHTML = why ? `<h2>Edits</h2><p class="soft">${esc(why)}</p>` : ''; return; }
+    const list = jobs().filter(x => !skip.has(x.c.id)), ready = list.filter(x => x.s.ready), rest = list.filter(x => !x.s.ready), none = all.length - jobs().length;
+    el.innerHTML = `${ready.length ? `<h2>Ready to check</h2>${ready.map(x => row(x)).join('')}` : ''}${rest.length ? `<h2>Still being edited</h2>${rest.map(x => row(x)).join('')}` : ''}${none ? `${rest.length || ready.length ? '' : '<h2>Edits</h2>'}<p class="soft">${n(none, list.length || skip.size ? 'more shoot' : 'shoot')} ${none === 1 ? 'has' : 'have'} no edits yet.</p>` : ''}${why ? `<p class="soft">${esc(why)}</p>` : ''}`;
+    wire(el);
   }
   async function cover(c, el) {
     try {
@@ -156,5 +161,5 @@
     try { const D = App.dirs(); await shift(d.c, D.done, D.edit); Drive.change('edits', { op: 'approved', folder: d.c.name, v: null }, 0); done = done.filter(x => x !== d); all.push(d.c); all.sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.made - b.made); App.home(); toast(`${d.c.client} isn’t approved anymore`); } catch (e) { d.busy = false; toast(`Couldn’t undo it. ${e.message}`, '', null, 7000); }
   }
 
-  window.Edits = { load, home, reset: () => { all = null; done = []; why = ''; }, again: () => { if (E && !E.busy && !UI.typing()) reread(E); }, at: () => at };
+  window.Edits = { load, home, jobs, row, said, wire, may, loaded: () => !!all, why: () => why, reset: () => { all = null; done = []; why = ''; }, again: () => { if (E && !E.busy && !UI.typing()) reread(E); }, at: () => at };
 })();

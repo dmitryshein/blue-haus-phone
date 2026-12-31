@@ -7,9 +7,12 @@
 
   // ---------- a message at the bottom, with something to press ----------
   let gone = null;
+  // It sits above whatever buttons the screen has at its bottom, never on top of them.
+  function lift() { const f = $('.page > .foot, .full > .two:not([hidden]), #btns'), r = f && f.getBoundingClientRect(); document.documentElement.style.setProperty('--lift', r && r.height && getComputedStyle(f).position === 'sticky' ? `${Math.round(r.height)}px` : r && r.height && r.top > innerHeight / 2 ? `${Math.round(innerHeight - r.top)}px` : '0px'); }
+  new MutationObserver(lift).observe($('#app'), { childList: true }); addEventListener('resize', lift);
   function toast(text, label, fn, ms) {
     const t = $('#toast'); clearTimeout(gone);
-    t.innerHTML = `<span>${esc(text)}</span>${label ? `<button>${esc(label)}</button>` : ''}`; t.hidden = false;
+    t.innerHTML = `<span>${esc(text)}</span>${label ? `<button>${esc(label)}</button>` : ''}`; t.hidden = false; lift();
     if (label) $('button', t).onclick = () => { t.hidden = true; fn(); };
     gone = setTimeout(() => { t.hidden = true; }, ms || (label ? 9000 : 4000));
   }
@@ -33,8 +36,8 @@
 
   // ---------- screens, and going back with the phone's own swipe or button ----------
   const stack = [];
-  function go(screen) { stack.push(screen); if (stack.length > 1) history.pushState({ at: stack.length }, ''); screen.show(); scrollTo(0, 0); }
-  function drop() { const s = stack.pop(); if (s && s.hide) s.hide(); const top = stack[stack.length - 1]; if (top) top.show(true); }
+  function go(screen) { const was = stack[stack.length - 1]; if (was) was.y = scrollY; stack.push(screen); if (stack.length > 1) history.pushState({ at: stack.length }, ''); screen.show(); scrollTo(0, 0); }
+  function drop() { const s = stack.pop(); if (s && s.hide) s.hide(); const top = stack[stack.length - 1]; if (top) { top.show(true); scrollTo(0, top.y || 0); } }
   const back = () => { if (stack.length > 1) history.back(); };
   addEventListener('popstate', () => {
     if (stack.length < 2) return;
