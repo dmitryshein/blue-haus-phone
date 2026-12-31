@@ -36,7 +36,7 @@
     const people = (await Drive.inside(rf.id, 'id,name,owners(permissionId)')).filter(f => /^[a-z]+\.json$/.test(f.name)).map(f => ({ id: f.name.slice(0, -5), owner: owner(f) }));
     people.forEach(p => { p.name = p.id[0].toUpperCase() + p.id.slice(1); });
     const mine = people.filter(p => p.owner && p.owner === me.permissionId), who = mine.length === 1 ? mine[0].id : S.get('bh.who');
-    people.forEach(p => Drive.addList('rate:' + p.id, rf.id, p.id + '.json')); Drive.addList('edits', top._Selects, '_approvals.json'); Drive.addList('plan', top._Selects, '_plan.json'); Drive.addList('used', top._Selects, '_app_used.csv');
+    people.forEach(p => Drive.addList('rate:' + p.id, rf.id, p.id + '.json')); Drive.addList('edits', top._Selects, '_approvals.json'); Drive.addList('plan', top._Selects, '_plan.json'); Drive.addList('used', top._Selects, '_app_used.csv'); Drive.addList('health', top._System, 'business_health.json', true);
     Drive.hint(me.emailAddress || ''); T.find = performance.now() - t;
     return { account: me.permissionId, people, who: people.some(p => p.id === who) ? who : '', first: people.filter(p => p.owner && p.owner === owner(root)).map(p => p.id), dirs: { sys: top._System, sel: top._Selects, shoots: top.Shoots, edit: top['Ona To Edit'], done: '' }, saves: false };
   }
@@ -44,7 +44,7 @@
   async function enter() {
     if (going) return; going = true; fault = '';
     try {
-      if (A) { const now = await find(); if (now === A) { going = false; refresh(true); return; } Edits.reset(); Rate.reset(); Posts.reset(); Out.reset(); Find.reset(); A = null; location.replace(location.pathname); return; }
+      if (A) { const now = await find(); if (now === A) { going = false; refresh(true); return; } Edits.reset(); Rate.reset(); Posts.reset(); Out.reset(); Find.reset(); Health.reset(); A = null; location.replace(location.pathname); return; }
       busyDoor('Finding the archive'); A = await find();
       if (!A.who) A.who = await whois();
       if (S.get(TRIED) === A.account) A.saves = true; else await trySaving();
@@ -56,21 +56,21 @@
     busyDoor('Checking that this phone can save');
     try { T.save = await Drive.test(A.dirs.sel); A.saves = true; S.set(TRIED, A.account); } catch (e) { if (e.tap || e.offline) throw e; A.saves = false; fault = `This phone can’t save yet: ${e.message}`; }
   }
-  function leave() { Drive.signOut(); Drive.drop(); Edits.reset(); Rate.reset(); Posts.reset(); Out.reset(); Find.reset(); ['bh.who', TRIED].forEach(k => S.set(k, null)); location.replace(location.pathname); }
+  function leave() { Drive.signOut(); Drive.drop(); Edits.reset(); Rate.reset(); Posts.reset(); Out.reset(); Find.reset(); Health.reset(); ['bh.who', TRIED].forEach(k => S.set(k, null)); location.replace(location.pathname); }
 
   // ---------- the first screen ----------
   // Today: the same line as on the Macs, what's waiting for you, stars, this week's posts and how the edits are going.
   function home() {
     if (UI.top().name !== 'home') return;
-    $('#app').innerHTML = `<div class="page"><header class="top"><div class="grow"><p>${esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</p><h1>${esc(Greetings.of(nameOf(A.who)))}</h1></div><button class="round me" id="me" aria-label="Settings">${esc(nameOf(A.who)[0])}</button></header>${fault ? `<p class="note fix">${esc(fault)}</p>` : ''}<button class="ask" id="find">${icon('search')}<span>Search your photos</span></button><p id="hsum"></p><section id="hyou"></section><section id="hrate"></section><section id="hweek"></section><section id="hedits"></section></div>`;
-    $('#me').onclick = settings; $('#find').onclick = Find.open; Rate.home($('#hrate')); draw();
+    $('#app').innerHTML = `<div class="page"><header class="top"><div class="grow"><p>${esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</p><h1>${esc(Greetings.of(nameOf(A.who)))}</h1></div><button class="round me" id="me" aria-label="Settings">${esc(nameOf(A.who)[0])}</button></header>${fault ? `<p class="note fix">${esc(fault)}</p>` : ''}<button class="ask" id="find">${icon('search')}<span>Search your photos</span></button><p id="hsum"></p><section id="hyou"></section><section id="hrate"></section><section id="hweek"></section><section id="hedits"></section><section><h2>More</h2><div class="more"><button id="health">${icon('sprout')}<span>Business health</span></button></div></section></div>`;
+    $('#me').onclick = settings; $('#find').onclick = Find.open; $('#health').onclick = Health.open; Rate.home($('#hrate')); draw();
   }
   // Only what's different is drawn again.
   function draw() { if (UI.top().name !== 'home' || !$('#hyou')) return; Today.draw(); Edits.home($('#hedits'), Today.shown()); }
   const part = (id, fn) => { if (UI.top().name === 'home' && $(id)) fn($(id)); };
   async function refresh(force) {
     if (!A || !Drive.live() || going || (!force && Date.now() - seen < 45e3)) return;
-    seen = Date.now(); Edits.again(); Rate.retry(); Posts.again(); const t = performance.now(), took = k => { if (!T[k]) T[k] = performance.now() - t; };
+    seen = Date.now(); Edits.again(); Rate.retry(); Posts.again(); Health.again(); const t = performance.now(), took = k => { if (!T[k]) T[k] = performance.now() - t; };
     await Promise.all([Edits.load().then(() => { took('edits'); draw(); }), Posts.load().then(() => { took('posts'); draw(); Posts.again(); }), Rate.load().then(() => { took('lists'); part('#hrate', Rate.home); draw(); Posts.again(); Find.again(); })]);
   }
   // Back from another app, or the signal is back: what didn't work before is tried again by itself.

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Business health</title>
+<link rel="stylesheet" href="health.css?v=6">
+<link rel="stylesheet" href="phone.css?v=6">
+</head>
+<body>
+<div class="hub">
+  <div class="hub-tabs" role="tablist" aria-label="Views">
+    <button type="button" class="hub-tab" role="tab" data-tab="today" aria-selected="true">Score</button>
+    <button type="button" class="hub-tab" role="tab" data-tab="history" aria-selected="false" tabindex="-1">History</button>
+  </div>
+
+  <section class="hub-panel" id="today">
+  <div class="hub-card" id="overview" data-embeddable>
+  <header class="hub-head">
+    <div class="hub-head-score">
+      <div class="hub-total" data-draw="total" data-source="overall">—</div>
+      <div class="hub-head-word" data-draw="ovStatus">—</div>
+    </div>
+    <div class="hub-head-text">
+      <h1 class="hub-title">Blue Haus business health</h1>
+      <div class="hub-ahead" id="ahead">
+        <p class="hub-ahead-main" data-draw="boost" data-source="couldBe">—</p>
+      </div>
+      <div class="hub-head-do">
+        <button type="button" class="hub-btn" data-grow-all aria-pressed="false" hidden><span class="off">See what that looks like</span><span class="on">Back to today</span></button>
+        <button type="button" class="hub-quiet" data-about aria-expanded="false" aria-controls="how-it-works">How does this work?</button>
+      </div>
+    </div>
+  </header>
+  <div class="hub-about" id="how-it-works" hidden>
+    <ol class="hub-how">
+      <li>Each plant is one part of the business. We can add or remove parts any time. Choose a name to see its numbers.</li>
+      <li>Each number has a goal we set. The closer we get to the goal, the higher the score.</li>
+      <li>A plant grows as its score climbs. Most of the growing happens between 40 and 90.</li>
+      <li>Together, the parts make one score for the whole business.</li>
+      <li>Next steps are ideas from the numbers. Rest on one to see how much that plant could grow.</li>
+    </ol>
+    <div class="hub-key" aria-label="What the colors mean">
+      <span><i style="background: var(--hub-low)"></i>Room to grow, under 60</span>
+      <span><i style="background: var(--hub-yellow)"></i>Getting there, 60 to 79</span>
+      <span><i style="background: var(--color-ok)"></i>Healthy, 80 to 94</span>
+      <span><i style="background: var(--hub-gold)"></i>Golden, 95 and up</span>
+    </div>
+    <details class="hub-fold">
+      <summary>More detail on the scores</summary>
+    <ul>
+      <li><b>A number's score</b> is how close it is to its goal. For most of them, halfway there is 50 and reaching it is 100.</li>
+      <li><b>A part's score</b> is the average of its numbers.</li>
+      <li><b>Small green plants.</b> A plant starts to grow once at least half of that part's numbers are checked.</li>
+      <li><b>Not checked.</b> A number nobody has updated in a while is left out until someone checks it. A part with only some of its numbers checked makes up a smaller share of the score until the rest are in.</li>
+      <li><b>Shares.</b> Each part makes up a share of the overall score. We picked the shares, and we can change them any time. Open a part to see its share.</li>
+      <li><b>Money received this month</b> is judged by the day. Halfway through the month, half the goal is a full score.</li>
+      <li><b>Listings</b> score 100 until their next update is due, then drop a little every day.</li>
+      <li><b>History</b> uses today's goals for old scores too, so every date is judged the same way.</li>
+    </ul>
+    <p class="hub-small"><span data-draw="ovMetrics" data-source="overall" data-field="metrics_checked" data-row="0">—</span> of <span data-draw="ovMetricsTotal" data-source="overall" data-field="metrics_total" data-row="0">—</span> numbers are up to date right now.</p>
+    </details>
+  </div>
+  <div class="hub-garden" data-draw="garden" data-source="areaScores thisWeek">—</div>
+  <section class="hub-steps" id="this-week" data-embeddable aria-labelledby="steps-title">
+    <div class="hub-steps-head">
+      <h2 class="hub-steps-title" id="steps-title">Next steps this week</h2>
+      <p class="hub-small">Suggestions based on the numbers. Pick what fits your week. A new list starts every Monday.</p>
+    </div>
+    <p class="hub-warn" data-list-unsaved hidden>That wasn't saved. Try again in a moment.</p>
+    <div class="hub-steps-list" data-draw="week" data-source="thisWeek"></div>
+  </section>
+  </div>
+
+  <section class="hub-parts" id="areas" aria-label="The parts of the business">
+    <div class="hub-parts-draw" data-draw="areas" data-source="areaScores"></div>
+    <div class="hub-card hub-open" id="area-detail" hidden>
+      <div class="hub-open-head"><h3 class="hub-detail-title" data-draw="detailTitle">—</h3><button type="button" class="hub-quiet" data-close-area>Close</button></div>
+      <p class="hub-open-sum" data-draw="detailSum">—</p>
+      <p class="hub-warn" id="unsaved" hidden>That rating wasn't saved. Try again in a moment.</p>
+      <div data-kind="metrics"><div class="hub-lines" data-draw="metrics" data-source="scores readings"></div></div>
+      <div data-kind="listings" id="listings" hidden>
+        <p class="hub-warn" data-list-unsaved hidden>That wasn't saved. Try again in a moment.</p>
+        <div class="hub-lines" data-draw="listings" data-source="listingStatus"></div>
+      <details class="hub-more" data-own-listings>
+        <summary>Add a place</summary>
+        <form class="hub-form" data-add-place>
+          <label>Name <input type="text" name="place" maxlength="60" required placeholder="Bing Places"></label>
+          <label>Type <select class="dash-select" name="group">
+            <option value="directory">Directory</option>
+            <option value="social">Social media</option>
+            <option value="website">Website</option>
+            <option value="other">Something else</option>
+          </select></label>
+          <label>Link, if you have it <input type="text" name="link" maxlength="300" placeholder="https://"></label>
+          <label>Are we on it? <select class="dash-select" name="listed">
+            <option value="listed">Yes</option>
+            <option value="planned">Not yet</option>
+          </select></label>
+          <button type="submit" class="hub-btn">Add it</button>
+        </form>
+      </details>
+      <details class="hub-more">
+        <summary>Log an update from another day</summary>
+        <form class="hub-form" data-log-past>
+          <label>Place <select class="dash-select" name="listing" data-draw="placePick" data-source="listingStatus"></select></label>
+          <label>Updated on <input type="date" name="day" min="2015-01-01" required></label>
+          <button type="submit" class="hub-btn">Save</button>
+        </form>
+      </details>
+      </div>
+    </div>
+  </section>
+
+  </section>
+
+  <section class="hub-panel" id="history" hidden>
+    <div class="hub-card" id="score-history" data-embeddable>
+      <h2 class="hub-detail-title">Score over time</h2>
+      <div class="hub-controls" style="margin: var(--cds-gap-md) 0">
+        <label>Show <select class="dash-select" data-draw="scopePick" data-source="areaScores" aria-label="Part of the business to show"></select></label>
+        <label>Period <select class="dash-select" data-period aria-label="Period to show">
+          <option value="all">All time</option>
+          <option value="365">Last 12 months</option>
+          <option value="90">Last 3 months</option>
+          <option value="30">Last 30 days</option>
+        </select></label>
+      </div>
+      <p class="hub-hist-lede" data-draw="histLede">—</p>
+      <div class="hub-hist-chart dash-skeleton" data-draw="histChart" data-source="scoreHistory"></div>
+      <p class="hub-small" style="margin-top: var(--cds-gap-sm)">A dashed line means we started or stopped checking something in between, so part of that move comes from what we track, not how we did.</p>
+    </div>
+    <div class="hub-card" id="metric-history">
+      <h2 class="hub-detail-title">What moved</h2>
+      <p class="hub-small" style="margin: 4px 0 var(--cds-gap-md)">Each number's first check in this period, next to its latest. The biggest changes come first in each list.</p>
+      <div class="hub-moves" data-draw="moves" data-source="metricTrends readings"></div>
+      <p class="hub-small" data-draw="movesNone" style="margin-top: var(--cds-gap-md)">—</p>
+    </div>
+  </section>
+
+</div>
+<!-- The numbers come from the app (health.js), out of the shared file in the archive. None are kept here. -->
+<script src="bridge.js?v=6"></script>
+<script src="d3.min.js?v=6"></script>
+<script src="runtime.js?v=6"></script>
+<script src="score.js?v=6"></script>
+<script src="garden.js?v=6"></script>
+<script src="page.js?v=6"></script>
+</body>
+</html>

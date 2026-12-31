@@ -95,9 +95,9 @@
     used(o, { row }) { let t = o.t || USED_HEAD; if (!t.endsWith('\n')) t += '\n'; const l = usedLine(row) + '\n'; if (o.t && t.includes('\n' + l)) return false; o.t = t.includes('\n' + l) ? t : t + l; return true; },
     unused(o, { row }) { const l = '\n' + usedLine(row) + '\n', i = (o.t || '').lastIndexOf(l); if (i < 0) return false; o.t = o.t.slice(0, i + 1) + o.t.slice(i + l.length); return true; },
     // Business health: one record of one list. Never starts the file.
-    health(d, { do: what, list, id, value }) {
-      if (!healthOk(list, id, what === 'delete' ? {} : value)) return false;
-      const l = obj(d[list]), next = what === 'delete' ? undefined : what === 'set' || !l[id] ? value : { ...l[id], ...value }; if (alike(l[id], next)) return false;
+    health(d, { do: what, part: list, id, value }) {
+      if (!healthOk(list, id, what === 'delete' ? {} : value) || !['set', 'merge', 'delete'].includes(what)) return false;
+      const l = obj(d[list]); if (what === 'merge' && !l[id]) return false; const next = what === 'delete' ? undefined : what === 'set' ? value : { ...l[id], ...value }; if (alike(l[id], next)) return false;
       d[list] = { ...l }; if (next) d[list][id] = next; else delete d[list][id]; return true;
     },
     // New numbers from the weekly checks, one file at a time. They add, never replace or take away. Each file counts once.

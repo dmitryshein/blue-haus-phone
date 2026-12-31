@@ -181,7 +181,8 @@
 
   // ---------- what's waiting on this phone ----------
   const mineOf = name => queue.filter(c => c.list === name);
-  const keep = () => { if (!store.set(QUEUE, queue.length ? queue : null)) say('This phone has no room to keep changes. Leave the app open until it says Saved.'); };
+  const keep = () => { const l = queue.filter(c => !c.passing); if (!store.set(QUEUE, l.length ? l : null)) // `passing`: found in the archive, so it can be found there again: never kept on the phone
+    say('This phone has no room to keep changes. Leave the app open until it says Saved.'); };
   let problem = '', busy = false, timer = null, again = 0;
   const say = t => { problem = t || ''; on.saving({ left: queue.length, busy, problem }); };
   // only: a list this phone never starts by itself, if it isn't there.
@@ -189,6 +190,8 @@
   // The list as it should look now: Drive's version with this phone's changes in it.
   function value(name) { const l = lists.get(name); if (!l || !l.has) return {}; if (!l.shown) { l.shown = clone(l.has.value); Lists.apply(l.shown, mineOf(name)); } return l.shown; }
   async function load(name) { const l = lists.get(name), was = l.has; await newest(l); if (l.has !== was) l.shown = null; return value(name); }
+  // What's known of a list is let go: it's read again when it's needed.
+  const forget = name => { const l = lists.get(name); if (l) l.has = l.shown = null; };
   // `after`: another change this one has to wait for (its n), also when that's in another list.
   function change(name, c, soon = 700) {
     const x = { ...c, list: name, at: new Date().toISOString(), n: `${Date.now()}${Math.random().toString(36).slice(2, 6)}` };
@@ -230,5 +233,5 @@
   async function move(id, from, to) { await call(at(id, { addParents: to, removeParents: from, fields: 'id,parents' }), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
   const folder = async (parent, name) => (await call(at('', { fields: 'id,name' }), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parents: [parent], mimeType: FOLDER }) })).json();
 
-  window.Drive = { on, start, signIn, signInOtherWay, signOut, live, store, list, about, inside, child, info, read, text, big, tree, picture, addList, value, load, has: name => { const l = lists.get(name); return !!(l && l.has); }, there: name => { const l = lists.get(name); return !!(l && l.has && l.has.id); }, change, flush, test, move, folder, FOLDER, hint: v => store.set(HINT, v), waiting: () => queue.length, drop: () => { queue = []; keep(); }, way: () => how, until: () => (token ? token.until : 0) };
+  window.Drive = { on, start, signIn, signInOtherWay, signOut, live, store, list, about, inside, child, info, read, text, big, tree, picture, addList, value, load, forget, has: name => { const l = lists.get(name); return !!(l && l.has); }, there: name => { const l = lists.get(name); return !!(l && l.has && l.has.id); }, change, flush, test, move, folder, FOLDER, hint: v => store.set(HINT, v), waiting: () => queue.length, drop: () => { queue = []; keep(); }, way: () => how, until: () => (token ? token.until : 0) };
 })();

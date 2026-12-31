@@ -1,0 +1,12 @@
+/* What a phone needs on top of the Mac's look: less room at the sides, and things big enough to tap. */
+body { padding: 4px 12px 40px; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; overscroll-behavior-y: contain; }
+.hub { gap: 24px; } .hub-panel { gap: 24px; }
+.hub-tab { padding: 13px 14px; font-size: 16px; }
+.hub-form input, .dash-select, .hub-controls .dash-select { font-size: 16px; min-height: 44px; padding: 8px 28px 8px 11px; } .hub-form input { padding-right: 11px; } .hub-form label { flex: 1 1 100%; }
+.dash-select { background-position: right 11px center; }
+.hub-btn, #overview .hub-btn, #overview .hub-quiet { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+#overview [data-grow-all] .off { display: inline; } #overview [data-grow-all][aria-pressed="true"] .off { display: none; }
+.hub-quiet { padding: 14px 2px; } .hub-open-head { align-items: center; } .hub-more summary, .hub-fold > summary { padding: 11px 0; }
+.hub-rate { gap: 9px; } .hub-rate-btn { width: 44px; height: 44px; }
+.hub-small, .hub-m-how, .hub-unchecked, .hub-word { font-size: 13px; }
+.hub-link { display: inline-block; padding: 11px 0; }
