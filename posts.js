@@ -24,22 +24,23 @@
       if (rel) small(rel, c);
     });
   }
-  const row = (x, title, sub, late) => `<button class="row" data-p="${esc(x.id)}"><span class="cover"></span><span class="grow"><b>${esc(title || x.name || 'Untitled post')}${side(x) === 'headshots' ? ' <em>Headshots</em>' : ''}</b><small class="${late ? 'late' : ''}">${sub}</small></span></button>`;
+  const row = (x, title, sub, late) => `<button class="row" data-p="${esc(x.id)}"><span class="cover"></span><span class="grow"><b>${esc(title || x.name || 'Untitled post')}</b><small class="${late ? 'late' : ''}">${sub}</small></span></button>`;
   const line = x => `<span class="st"><i class="${state(x)}"></i>${esc([when(x), stateName(x), brief(x)].filter(Boolean).join(' · '))}</span>`;
 
   // ---------- all of them, by whose turn it is ----------
+  const mineOn = k => list().filter(x => side(x) === k && state(x) === 'mine').length;
   const page = () => UI.go({ show: all, name: 'posts' });
   function all() {
-    const by = { mine: [], ready: [], theirs: [], draft: [], aside: [] }; list().forEach(x => by[state(x)].push(x));
+    const by = { mine: [], ready: [], theirs: [], draft: [], aside: [] }, here = list().filter(x => side(x) === Side.now()); here.forEach(x => by[state(x)].push(x));
     const part = (k, title) => (by[k].length ? `<section><h2>${title}</h2>${by[k].map(x => row(x, '', esc([brief(x), when(x)].filter(Boolean).join(' · ')))).join('')}</section>` : '');
-    $('#app').innerHTML = `<div class="page"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><h1 class="grow">Posts</h1><button class="round" id="calb" aria-label="Calendar">${icon('calendar')}</button>${App.saves() ? `<button class="round" id="newp" aria-label="New post">${icon('plus')}</button>` : ''}</header>
-      ${why ? `<p class="soft">${esc(why)}</p>` : ''}${part('mine', 'Waiting for you')}${part('ready', 'Ready to post')}${part('theirs', `Waiting for ${esc(P())}`)}${known && !list().length ? '<p class="soft">No posts yet. Tap + to make one.</p>' : ''}
+    $('#app').innerHTML = `<div class="page"><div class="band keep"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><h1 class="grow">Posts</h1><button class="round" id="calb" aria-label="Calendar">${icon('calendar')}</button>${App.saves() ? `<button class="round" id="newp" aria-label="New post">${icon('plus')}</button>` : ''}</header>${Side.html({ dot: mineOn(Side.other()) })}</div>
+      ${why ? `<p class="soft">${esc(why)}</p>` : ''}${part('mine', 'Waiting for you')}${part('ready', 'Ready to post')}${part('theirs', `Waiting for ${esc(P())}`)}${known && !here.length ? `<p class="soft">No posts for ${Side.name()} yet. Tap + to make one.</p>` : ''}
       ${part('draft', 'Drafts, not pitched yet')}${by.aside.length ? `<button class="big alt" id="asides" aria-expanded="${aside}">${aside ? 'Hide' : 'Show'} ${by.aside.length} set aside</button>${aside ? part('aside', 'Set aside') : ''}` : ''}</div>`;
-    $('#back').onclick = UI.back; $('#calb').onclick = () => Cal.open(); if ($('#newp')) $('#newp').onclick = () => Make.start(); if ($('#asides')) $('#asides').onclick = () => { const y = scrollY; aside = !aside; all(); scrollTo(0, y); }; wire($('#app'));
+    Side.wire($('#app'), () => { all(); }); $('#back').onclick = UI.back; $('#calb').onclick = () => Cal.open(); if ($('#newp')) $('#newp').onclick = () => Make.start(); if ($('#asides')) $('#asides').onclick = () => { const y = scrollY; aside = !aside; all(); scrollTo(0, y); }; wire($('#app'));
   }
 
   // ---------- one post ----------
-  function open(id) { const d = get(id); if (d && state(d) === 'draft' && App.saves()) { Make.edit(d); return; } at = id; shown = ''; UI.go({ show: () => { at = id; shown = ''; paint(); }, hide: () => { at = shown = ''; }, name: 'post' }); load().then(() => { if (at === id) paint(); }); Notes.load().then(() => { if (at === id) paint(); }); }
+  function open(id) { const d = get(id); if (d) Side.set(side(d)); if (d && state(d) === 'draft' && App.saves()) { Make.edit(d); return; } at = id; shown = ''; UI.go({ show: () => { at = id; shown = ''; paint(); }, hide: () => { at = shown = ''; }, name: 'post' }); load().then(() => { if (at === id) paint(); }); Notes.load().then(() => { if (at === id) paint(); }); }
   const ago = d => { const k = UI.day(String(d).length > 10 ? local(d) : d); return k === 'today' || k === 'yesterday' ? k : `on ${k}`; };
   const local = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
   const both = l => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
@@ -64,7 +65,7 @@
     const st = state(x), gone = Rate.ready() ? lost(x).length : 0, told = Notes.lines(x.rels), now = JSON.stringify([x, st, gone, Rate.ready(), Rate.why(), told]); if (now === shown && $('#strip')) return;
     const keep = shown && $('#strip') ? [$('#strip').scrollLeft, scrollY] : [0, 0]; shown = now;
     const note = st === 'ready' ? null : lastNote(x), k = x.rels.length;
-    $('#app').innerHTML = `<div class="page post"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow"><h1>${esc(x.name || 'Untitled post')}</h1><p>${esc([label(x), when(x) || 'no day yet', side(x) === 'headshots' ? 'Headshots' : ''].filter(Boolean).join(' · '))}</p></div></header>
+    $('#app').innerHTML = `<div class="page post"><div class="band"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow">${Side.tag(side(x))}<h1>${esc(x.name || 'Untitled post')}</h1><p>${esc([label(x), when(x) || 'no day yet'].join(' · '))}</p></div></header></div>
       <div class="strip ${k > 1 ? '' : 'lone'}" id="strip">${x.rels.map((r, i) => `<button class="frame" data-f="${i}" aria-label="Photo ${i + 1} of ${k}, look closer"></button>`).join('')}</div>${k > 1 ? `<p id="nth">1 of ${k}</p>` : ''}
       <p class="soft" id="stat">${esc(status(x))}</p>${note ? `<div class="said-by">“${esc(note.note)}”<small>${note.by === App.me() ? 'You' : esc(App.nameOf(note.by))}, ${esc(ago(note.at))}</small></div>` : ''}
       ${gone ? `<p class="note bad">${icon('x')}<span>${n(gone, 'photo')} can’t be used anymore, so it can’t go out like this. ${App.saves() ? `Tap Change it, and ${gone === 1 ? 'it’s' : 'they’re'} taken out.` : ''}</span></p>` : ''}${!Rate.ready() && Rate.why() ? `<p class="note bad">${icon('x')}<span>${esc(Rate.why())}</span></p>` : ''}
@@ -126,5 +127,5 @@
 
   // Something new came in: show it where you are.
   function again() { const s = UI.top(), y = scrollY; if (!s) return; if (s.name === 'posts') { all(); scrollTo(0, y); } else if (s.name === 'post' && !busy && !UI.typing()) paint(); }
-  window.Posts = { pitched: x => (x.log || []).some(e => /^(pitch|back)$/.test(e.do)), side, clock, small, frames, nth: () => nth(), load, list, state, row, line, label: brief, when, wire, open, page, again, known: () => known, why: () => why, reset: () => { known = false; why = at = shown = ''; } };
+  window.Posts = { mineOn, pitched: x => (x.log || []).some(e => /^(pitch|back)$/.test(e.do)), side, clock, small, frames, nth: () => nth(), load, list, state, row, line, label: brief, when, wire, open, page, again, known: () => known, why: () => why, reset: () => { known = false; why = at = shown = ''; } };
 })();

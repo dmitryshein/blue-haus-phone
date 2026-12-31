@@ -195,15 +195,16 @@
       let s = shoots.get(folder);
       if (!s) {
         const p = folder.split('/').pop().split('_'), date = r[W] || p[0] || '', raw = pretty(r[T]) || pretty(p[1]), type = (obj(over.shoots)[folder] || {}).type || TYPE_FIX[raw.toLowerCase()] || raw;
-        s = { folder, ids: (r[I] || '').split(';').filter(Boolean), date, type, area: p.length > 3 ? pretty(p[2]) : '', client: pretty(p.slice(p.length > 3 ? 3 : 2).join(' ')), side: sideOf(type, over) };
+        s = { folder, ids: (r[I] || '').split(';').filter(Boolean), date, type, area: p.length > 3 ? pretty(p[2]) : '', client: pretty(p.slice(p.length > 3 ? 3 : 2).join(' ')), side: sideOf(type, over), count: 0, sneakOnly: true };
         s.when = /^\d{4}-\d\d/.test(date) ? `${seasonOf(date)} ${date.slice(0, 4)}` : ''; shoots.set(folder, s);
       }
+      s.count++; if (!SNEAK.test(r[SP] || '')) s.sneakOnly = false;
       const rel = `${folder}/${r[N]}`;
       if (offp[rel]) continue;
       const w = parseInt(r[WI], 10) || 0, h = parseInt(r[HE], 10) || 0;
       list.push({ rel, s, i: list.length, file: r[N], o: r[O] || (w && h ? (h > w * 1.05 ? 'vertical' : w > h * 1.05 ? 'horizontal' : 'square') : ''), hour: r[H] ? parseInt(r[H], 10) : -1, sneak: SNEAK.test(r[SP] || '') });
     }
-    list.sort((a, b) => b.s.date.localeCompare(a.s.date) || a.i - b.i); list.aside = [...aside.values()]; return list; // aside: shoots whose photos are off limits, without their photos, only to know they're filed
+    list.sort((a, b) => b.s.date.localeCompare(a.s.date) || a.i - b.i); list.aside = [...aside.values()]; list.shoots = [...shoots.values()]; return list; // aside: shoots whose photos are off limits, without their photos, only to know they're filed
   }
 
   // ---------- what search looks through (src/main/archive.js, load and applyTypes) ----------

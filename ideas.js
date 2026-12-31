@@ -1,9 +1,9 @@
 // This week's ideas: the same three as on the Macs, made from photos you both love that haven't been posted
 // (src/renderer/weekly.js, by way of rules.js). Whoever opens them first, on any device, fixes them for the week.
 (() => {
-  const { $, esc, n, icon, toast } = UI, SIDE = { weddings: 'Photography', headshots: 'Headshots' };
+  const { $, esc, n, icon, toast } = UI;
   let side = 'weddings', ready = false, me = 0;
-  function open() { const s = Drive.store.get('bh.side'); if (SIDE[s]) side = s; ready = false; UI.go({ name: 'ideas', show: paint, hide: () => { flush(); me++; } }); go(); }
+  function open() { side = Side.now(); ready = false; UI.go({ name: 'ideas', show: paint, hide: () => { flush(); me++; } }); go(); }
   // The newest plan first, so two people opening this at once get the same three.
   async function go() {
     const my = ++me; await Kit.load(); if (my !== me || !Kit.ready()) { if (my === me) paint(); return; }
@@ -13,10 +13,10 @@
   function paint() {
     if (UI.top().name !== 'ideas') return; const y = $('.ideas') ? scrollY : 0, l = ready && Kit.ready() ? list() : [], all = ready && Kit.ready() ? Kit.on(side).Weekly.current().posts : [], ok = all.filter(x => x.state === 'ok').length, no = all.filter(x => x.state === 'skip').length, so = [ok ? `${ok} picked` : '', no ? `${no} skipped` : ''].filter(Boolean).join(', '), P = esc(App.nameOf(App.them()));
     const card = x => `<article class="idea" data-i="${esc(x.id)}"><div class="pics n${Math.min(x.rels.length, 5)}">${x.rels.map((r, j) => `<button data-j="${j}" data-r="${esc(r)}" aria-label="${j ? `Photo ${j + 1}` : 'Cover'}. Change it"><span class="cover"></span></button>`).join('')}</div><b>${esc(x.name || 'A post')}</b><p class="soft">${n(x.rels.length, 'photo')} · ${esc(x.why || '')}</p><label class="field"><span>Caption</span><textarea rows="6">${esc(x.caption || '')}</textarea></label><button class="big" data-do="ok">Pitch to ${P}</button><div class="cps"><button class="big alt" data-do="swap">Another idea</button><button class="big alt" data-do="skip">Skip</button><button class="big alt" data-do="edit">Edit</button></div></article>`;
-    $('#app').innerHTML = `<div class="page ideas"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow"><h1>This week’s ideas</h1><p>For Instagram${so ? ` · ${so}` : ''}</p></div></header><div class="seg">${Object.entries(SIDE).map(([k, t]) => `<button data-side="${k}" aria-pressed="${k === side}">${t}</button>`).join('')}</div>
+    $('#app').innerHTML = `<div class="page ideas"><div class="band keep"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow"><h1>This week’s ideas</h1><p>For Instagram${so ? ` · ${so}` : ''}</p></div></header>${Side.html()}</div>
       ${!ready ? (Kit.why() ? `<p class="soft">${esc(Kit.why())}</p><button class="big alt" id="retry">Try again</button>` : '<div class="spin"></div><p class="soft mid">Looking through the photos you both love</p>') : l.length ? `${l.map(card).join('')}<p class="soft">From photos you both love that haven’t been posted there. Tap one to change it.</p>` : `<div class="clear">${icon(all.length ? 'check' : 'star')}<div><b>${all.length ? 'All set for this week' : 'No ideas yet'}</b><small>${App.saves() ? (all.length ? 'New ones come on Monday.' : 'They’re made from photos you both give 4 stars or more. Rate a few more and they show up here.') : 'Saving is off on this phone, so they can’t be made here.'}</small></div></div>`}</div>`;
     $('#back').onclick = UI.back; if ($('#retry')) $('#retry').onclick = () => { ready = false; Kit.reset(); paint(); go(); };
-    document.querySelectorAll('.ideas [data-side]').forEach(b => { b.onclick = () => { flush(); side = b.dataset.side; Drive.store.set('bh.side', side); ready = false; paint(); go(); }; });
+    Side.wire($('.ideas'), k => { flush(); side = k; ready = false; paint(); go(); });
     document.querySelectorAll('.idea').forEach(el => {
       const id = el.dataset.i, t = $('textarea', el); t.oninput = () => { typed.set(id, t.value); }; t.onchange = flush; el.querySelectorAll('[data-j]').forEach(b => { Posts.small(b.dataset.r, $('.cover', b)); b.onclick = () => photo(id, +b.dataset.j); });
       el.querySelectorAll('[data-do]').forEach(b => { b.disabled = !App.saves(); b.onclick = () => act(id, b.dataset.do, el); });

@@ -14,7 +14,7 @@
   }
   function open() { q = ''; UI.go({ name: 'progress', show: screen, hide: () => {} }); load().then(draw); }
   function screen() {
-    $('#app').innerHTML = `<div class="page prog"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><h1 class="grow">Shoot progress</h1></header><label class="ask">${icon('search')}<input id="pq" type="search" enterkeyhint="search" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="60" aria-label="Look up a client" placeholder="Look up a client"></label><div id="pl"></div></div>`;
+    $('#app').innerHTML = `<div class="page prog"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow"><h1>Shoot progress</h1><p>Both sides of the business</p></div></header><label class="ask">${icon('search')}<input id="pq" type="search" enterkeyhint="search" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="60" aria-label="Look up a client" placeholder="Look up a client"></label><div id="pl"></div></div>`;
     const i = $('#pq'); i.value = q; i.oninput = () => { q = i.value; draw(); }; i.onkeydown = e => { if (e.key === 'Enter') i.blur(); }; $('#back').onclick = UI.back; draw();
   }
   const low = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), fits = t => low(q).split(/[\s&,]+/).filter(Boolean).every(w => low(t).includes(w));

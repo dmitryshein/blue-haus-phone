@@ -1,16 +1,16 @@
 // The calendar: a month of planned posts, and what went out already (faded, from the Used list). Tap a day
 // to see it, move a post by tapping its new day. Moving one needs no new yes, like on the Mac (calendar.js).
 (() => {
-  const { $, esc, n, icon, toast } = UI, SIDE = { weddings: 'Photography', headshots: 'Headshots' };
-  let side = 'weddings', month = '', on = '', moving = null, known = false;
+  const { $, esc, n, icon, toast } = UI;
+  let month = '', on = '', moving = null, known = false;
   const first = () => { const [y, m] = month.split('-').map(Number); return new Date(y, m - 1, 1, 12); }, long = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   const placeOf = w => (/pinterest/i.test(w) ? 'pinterest' : /google/i.test(w) ? 'google' : /instagram/i.test(w) ? 'instagram' : '');
 
   // ---------- what goes where ----------
-  const live = () => Posts.list().filter(x => Posts.side(x) === side && Posts.state(x) !== 'aside');
+  const live = () => Posts.list().filter(x => Posts.side(x) === Side.now() && Posts.state(x) !== 'aside');
   let memo = null;
   function done() {
-    const t = Lists.obj(Drive.has('used') ? Drive.value('used') : {}).t || '', ok = Rate.ready(); if (memo && memo.t === t && memo.side === side && memo.ok === ok) return memo.by;
+    const side = Side.now(), t = Lists.obj(Drive.has('used') ? Drive.value('used') : {}).t || '', ok = Rate.ready(); if (memo && memo.t === t && memo.side === side && memo.ok === ok) return memo.by;
     const by = new Map(), posts = new Map();
     for (const r of Lists.csv(t).slice(1)) { const [date, where, piece, files] = r; if (!placeOf(where || '') || !/^\d{4}-\d\d-\d\d$/.test(date)) continue; const k = [date, where, piece].join('|'); if (!posts.has(k)) posts.set(k, { date, where, piece, rels: [] }); posts.get(k).rels.push(...(files || '').split(' | ').filter(Boolean)); }
     for (const x of posts.values()) { const p = x.rels.map(Rate.photo).find(Boolean); if ((p ? p.s.side : 'weddings') !== side) continue; if (!by.has(x.date)) by.set(x.date, []); by.get(x.date).push(x); }
@@ -19,8 +19,8 @@
 
   // ---------- the screen ----------
   function open(id) {
-    const s = Drive.store.get('bh.side'); if (SIDE[s]) side = s; month = UI.today().slice(0, 7); on = UI.today(); moving = null;
-    if (id) { const x = Posts.list().find(y => y.id === id); if (x) { side = Posts.side(x); if (x.date) { month = x.date.slice(0, 7); on = x.date; } } }
+    month = UI.today().slice(0, 7); on = UI.today(); moving = null;
+    if (id) { const x = Posts.list().find(y => y.id === id); if (x) { Side.set(Posts.side(x)); if (x.date) { month = x.date.slice(0, 7); on = x.date; } } }
     UI.go({ name: 'cal', show: paint, hide: () => { moving = null; } });
     Promise.all([Posts.load(), Drive.load('used').catch(() => {})]).then(() => { known = true; again(); });
   }
@@ -30,14 +30,14 @@
     const cell = ([k, no, here]) => { const l = by.get(k) || [], w = was.get(k) || [], x = l[0] || w[0], c = l.length + w.length; return `<button class="${here ? '' : 'out'} ${k === today ? 'now' : ''} ${l.length ? '' : w.length ? 'gone' : ''} ${k === on && !moving ? 'on' : ''}" data-d="${k}" aria-label="${esc(long(k))}${c ? `, ${n(c, 'post')}` : ''}"><b>${no}</b>${x ? `<span class="cover" data-r="${esc(x.rels.find(Rate.photo) || '')}"></span>` : ''}${l.length ? `<span class="dots">${l.slice(0, 3).map(y => `<i class="${Posts.state(y)}"></i>`).join('')}</span>` : ''}</button>`; };
     const none = all.filter(x => !x.date), late = all.filter(x => x.date && x.date < today).length, mover = x => (App.saves() ? `<button class="pill" data-move="${esc(x.id)}">${x.date ? 'Move' : 'Give it a day'}</button>` : ''), item = x => `<div class="item">${Posts.row(x, '', Posts.line({ ...x, date: null }) + (x.date && x.time ? ` · ${esc(Posts.clock(x.time))}` : ''))}${mover(x)}</div>`;
     const past = (was.get(on) || []).map(x => `<div class="row was"><span class="cover" data-r="${esc(x.rels.find(Rate.photo) || '')}"></span><span class="grow"><b>${esc(x.piece || 'A post')}</b><small>Posted on ${esc(x.where)}</small></span></div>`).join(''), here = by.get(on) || [];
-    $('#app').innerHTML = `<div class="page cal"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><h1 class="grow">Calendar</h1></header>
-      ${moving ? `<div class="note new" id="mv">${icon('calendar')}<span class="grow">Tap the new day for “${esc(moving.name || 'this post')}”</span><button class="pill" id="stop">Cancel</button></div>` : `<div class="seg">${Object.entries(SIDE).map(([k, l]) => `<button data-side="${k}" aria-pressed="${k === side}">${l}</button>`).join('')}</div>`}
+    $('#app').innerHTML = `<div class="page cal"><div class="band keep"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><h1 class="grow">Calendar</h1></header>${moving ? Side.tag() : Side.html({ dot: Posts.mineOn(Side.other()) })}</div>
+      ${moving ? `<div class="note new" id="mv">${icon('calendar')}<span class="grow">Tap the new day for “${esc(moving.name || 'this post')}”</span><button class="pill" id="stop">Cancel</button></div>` : ''}
       <div class="mon"><button class="round flip" data-go="-1" aria-label="Earlier">${icon('back')}</button><h2>${F.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h2><button class="round" data-go="1" aria-label="Later">${icon('right')}</button></div>
       <div class="month"><div class="wk" aria-hidden="true">${'SMTWTFS'.split('').map(w => `<small>${w}</small>`).join('')}</div><div class="grid">${days.map(cell).join('')}</div></div>
       ${Posts.why() ? `<p class="soft">${esc(Posts.why())}</p>` : ''}${moving ? `${moving.date ? '<button class="big alt" id="noday">Take its day away</button>' : ''}` : `<section><h2>${esc(long(on))}</h2>${here.map(item).join('')}${past}${here.length || past ? '' : `<p class="soft">Nothing on this day.</p>`}${App.saves() && on >= today ? `<button class="big alt" id="newp">${icon('plus')} New post for this day</button>` : ''}</section>
       ${late ? `<p class="soft">${late === 1 ? 'One post’s day has' : `${late} posts’ days have`} passed. Mark ${late === 1 ? 'it' : 'them'} as posted, or move ${late === 1 ? 'it' : 'them'}.</p>` : ''}${none.length ? `<section><h2>No day yet</h2>${none.map(item).join('')}</section>` : ''}`}</div>`;
     const el = $('.cal'); $('#back').onclick = () => { if (moving) { moving = null; paint(); } else UI.back(); }; if ($('#stop')) $('#stop').onclick = () => { moving = null; paint(); };
-    el.querySelectorAll('[data-side]').forEach(b => { b.onclick = () => { side = b.dataset.side; Drive.store.set('bh.side', side); paint(); }; }); el.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => { const d = first(); d.setMonth(d.getMonth() + +b.dataset.go); month = Lists.ymd(d).slice(0, 7); same(); }; });
+    Side.wire(el, () => { paint(); }); el.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => { const d = first(); d.setMonth(d.getMonth() + +b.dataset.go); month = Lists.ymd(d).slice(0, 7); same(); }; });
     el.querySelectorAll('[data-d]').forEach(b => { b.onclick = () => { if (moving) { const x = moving; moving = null; on = b.dataset.d; month = on.slice(0, 7); set(x, on); } else { on = b.dataset.d; if (on.slice(0, 7) !== month) month = on.slice(0, 7); same(); } }; });
     el.querySelectorAll('[data-move]').forEach(b => { b.onclick = () => { moving = Posts.list().find(x => x.id === b.dataset.move) || null; paint(); scrollTo(0, 0); }; }); if ($('#noday')) $('#noday').onclick = () => { const x = moving; moving = null; set(x, null); }; if ($('#newp')) $('#newp').onclick = () => Make.start({ date: on });
     Posts.wire(el); if (Rate.ready()) el.querySelectorAll('.cover[data-r]').forEach(c => { if (c.dataset.r) Posts.small(c.dataset.r, c); });

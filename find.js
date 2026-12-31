@@ -1,11 +1,11 @@
 // Search. search.js is the Mac app's own, letter for letter, so the same words find the same photos in the
 // same order. What it looks through is put together here, from the photos that may be shown (rate.js).
 (() => {
-  const { $, esc, n, icon, toast } = UI, SIDE = { weddings: 'Photography', headshots: 'Headshots' }, LAST = 'bh.finds', PAGE = 60;
+  const { $, esc, n, icon, toast } = UI, LAST = 'bh.finds', PAGE = 60;
   // Good first words, if there are photos for them.
   const SEEN = Object.entries({ 'proposal-kneel': 'One knee', 'ring-closeup': 'Ring close up', kiss: 'Kiss', 'first-look': 'First look', 'first-dance': 'First dance', 'golden-hour': 'Golden hour', skyline: 'Skyline', 'brooklyn-bridge': 'Brooklyn Bridge', snow: 'Snow', 'fall-foliage': 'Fall leaves', 'spring-bloom': 'Cherry blossoms', night: 'Night', backdrop: 'Backdrop', office: 'Office', 'group-photo': 'Group photo', speaker: 'Speaker', stage: 'Stage', solo: 'Solo' });
   let P = null; // picking photos for a post
-  let D = null, made = [], why = '', job = null, colors = null, side = 'weddings', M = null, hasLabel = () => false, ideas = {};
+  let D = null, made = [], why = '', job = null, colors = null, M = null, hasLabel = () => false, ideas = {};
   const whole = v => v.toLocaleString('en-US'), many = t => ({ Family: 'Families', Portraits: 'Portraits', Headshots: 'Headshots', Commercial: 'Commercial' }[t] || (/s$/.test(t) ? t : t + 's'));
   window.Vendors = { hay: () => '' };
 
@@ -29,7 +29,7 @@
   let painting = null;
   const paintbox = () => painting || (painting = (async () => { const f = await Drive.child(App.dirs().sel, '_colors.json', 'id,name,modifiedTime'); colors = f ? JSON.parse(await Drive.big(f)) : {}; Search.setColors({ match: (rel, k, v) => Lists.color(colors[rel], k, v) }); })().finally(() => { painting = null; }));
 
-  function run(q, { shoot = null, where = side, sort = 'best' } = {}) {
+  function run(q, { shoot = null, where = Side.now(), sort = 'best' } = {}) {
     const [a, b] = Rate.two(); for (const p of D.photos) p.hero = !!a && !!b && a[p.rel] >= 4 && b[p.rel] >= 4;
     const r = Search.run(q, { types: new Set(), seasons: new Set(), years: new Set(), labels: new Set(), orient: '', shoot, sort, hasLabel, allowed: shoot == null ? D.shoots.map(s => s.side === where) : null, keep: p => !!Rate.photo(p.rel) });
     return { list: r.results.map(i => D.photos[i]), crits: r.crits };
@@ -51,7 +51,7 @@
     const words = q.toLowerCase().split(/\s+/).filter(Boolean), seen = new Set(), out = []; if (!words.length || /\s$/.test(q)) return [];
     for (let k = Math.min(3, words.length); k >= 1; k--) {
       const f = words.slice(-k).join(' '); if (f.length < 2) continue;
-      for (const x of known(side)) { if (seen.has(x)) continue; const starts = x.text.startsWith(f); if (!starts && !(k === 1 && x.words.some(w => w.startsWith(f)))) continue; if (x.text === f && k === words.length) continue; seen.add(x); out.push({ ...x, k, rank: (starts ? 2 : 0) + k * 3 + Math.log10(x.n + 1) + (x.kind === 'place' || x.kind === 'tag' ? .5 : 0) }); }
+      for (const x of known(Side.now())) { if (seen.has(x)) continue; const starts = x.text.startsWith(f); if (!starts && !(k === 1 && x.words.some(w => w.startsWith(f)))) continue; if (x.text === f && k === words.length) continue; seen.add(x); out.push({ ...x, k, rank: (starts ? 2 : 0) + k * 3 + Math.log10(x.n + 1) + (x.kind === 'place' || x.kind === 'tag' ? .5 : 0) }); }
     }
     return out.sort((a, b) => b.rank - a.rank).slice(0, 7);
   }
@@ -59,14 +59,14 @@
   // ---------- the search screen ----------
   const lately = () => { const l = Drive.store.get(LAST); return Array.isArray(l) ? l : []; };
   const remember = () => { const q = M && M.q.trim(); if (q && M.list && M.list.length) Drive.store.set(LAST, [q, ...lately().filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 6)); };
-  function open() { const l = Drive.store.get('bh.side'); if (SIDE[l]) side = l; M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ show: screen, hide: () => { clearTimeout(soon); }, name: 'find' }); $('#q').focus(); load().then(() => { if (UI.top().name === 'find') draw(); }); }
+  function open() { M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ show: screen, hide: () => { clearTimeout(soon); }, name: 'find' }); $('#q').focus(); load().then(() => { if (UI.top().name === 'find') draw(); }); }
   function screen() {
-    $('#app').innerHTML = `<div class="page find"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><label class="ask">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="120" aria-label="Search your photos" placeholder="fall proposal vertical"><button id="wipe" type="button" aria-label="Clear">${icon('x')}</button></label></header><div class="chips slide" id="sug"></div>${P ? `<p class="soft" id="how">${P.max === 1 ? 'Tap the one you want.' : 'Tap photos to pick them.'} Hold one to look closer.</p>` : ''}<div id="res"></div>${foot()}</div>`; wireFoot();
+    $('#app').innerHTML = `<div class="page find"><div class="band"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><label class="ask">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="120" aria-label="Search your photos" placeholder="fall proposal vertical"><button id="wipe" type="button" aria-label="Clear">${icon('x')}</button></label></header><div id="sides">${P && P.side ? '' : Side.html()}</div></div><div class="chips slide" id="sug"></div>${P ? `<p class="soft" id="how">${P.max === 1 ? 'Tap the one you want.' : 'Tap photos to pick them.'} Hold one to look closer.</p>` : ''}<div id="res"></div>${foot()}</div>`; wireFoot();
     const q = $('#q'); q.value = M.q; $('#back').onclick = UI.back; $('#wipe').onclick = e => { e.preventDefault(); say(''); q.focus(); };
     q.oninput = () => { M.q = q.value; clearTimeout(soon); soon = setTimeout(() => { M.shown = PAGE; draw(); }, 140); }; q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(soon); draw(); remember(); q.blur(); } };
     // Looking through the photos puts the keyboard away.
     $('#res').addEventListener('touchmove', () => { if (document.activeElement === q) q.blur(); }, { passive: true });
-    draw(true);
+    sides(); draw(true);
   }
   let soon = null;
   function say(q) { clearTimeout(soon); M.q = q; M.shown = PAGE; const i = $('#q'); if (i) i.value = q; draw(); }
@@ -76,25 +76,25 @@
     const w = document.activeElement === $('#q') || !afresh ? finish(M.q) : [];
     sug.innerHTML = w.map((x, k) => `<button data-w="${k}">${esc(x.label)}<small>${whole(x.n)}</small></button>`).join('');
     sug.querySelectorAll('button').forEach(b => { b.onpointerdown = e => e.preventDefault(); b.onclick = () => { const x = w[+b.dataset.w], all = M.q.trim().split(/\s+/); say([...all.slice(0, all.length - x.k), x.text].join(' ') + ' '); }; });
-    if (!q) { M.list = null; M.key = ''; first(res); return; }
+    const side = Side.now(); if (!q) { M.list = null; M.key = ''; sides(); first(res); return; }
     const need = Search.parse(q).some(c => c.kind === 'color') && !colors;
     if (need && M.nocolor !== q) { M.key = ''; res.innerHTML = '<div class="spin"></div><p class="soft">Looking at the colors</p>'; paintbox().catch(() => { M.nocolor = q; }).then(() => draw()); return; }
-    const got = { weddings: run(q, { where: 'weddings', sort: M.sort }), headshots: run(q, { where: 'headshots', sort: M.sort }) }, { list, crits } = got[side], other = side === 'weddings' ? 'headshots' : 'weddings', c = got[other].list.length;
+    const got = { weddings: run(q, { where: 'weddings', sort: M.sort }), headshots: run(q, { where: 'headshots', sort: M.sort }) }, { list, crits } = got[side], other = Side.other(), c = P && P.side ? 0 : got[other].list.length; sides({ weddings: got.weddings.list.length, headshots: got.headshots.list.length });
     const key = JSON.stringify([side, M.sort, c, need, list.length > 600 ? [list.length, list.slice(0, 600).map(p => p.rel + p.hero)] : list.map(p => p.rel + p.hero), list.length ? 0 : q]); M.list = list; if (key === M.key && res.firstChild && !afresh) return; M.key = key;
     const words = crits.filter((x, k) => crits.findIndex(y => y.text === x.text) === k);
-    res.innerHTML = `${sides({ weddings: got.weddings.list.length, headshots: got.headshots.list.length })}${list.length ? `<div class="head"><p class="soft" id="found">${n(list.length, 'photo')}</p><button id="sort">${M.sort === 'best' ? 'Best first' : 'Newest first'}</button></div><div class="tiles"></div>` : `<p class="soft" id="found">${need ? 'Colors can’t be looked up right now.' : words.length > 1 ? 'No photo has all of that. Take a word out:' : 'No photo has that.'}</p>${words.length > 1 ? `<div class="chips">${words.map((x, k) => `<button data-x="${k}" aria-label="Take out ${esc(x.text)}">${esc(x.text)}<small>×</small></button>`).join('')}</div>` : ''}${c ? `<button class="big alt" data-side="${other}">See ${whole(c)} in ${SIDE[other]}</button>` : ''}`}`;
-    res.querySelectorAll('[data-side]').forEach(b => { b.onclick = () => turn(b.dataset.side); }); if ($('#sort')) $('#sort').onclick = () => { M.sort = M.sort === 'best' ? 'newest' : 'best'; M.shown = PAGE; draw(); };
+    res.innerHTML = `${list.length ? `<div class="head"><p class="soft" id="found">${n(list.length, 'photo')}</p><button id="sort">${M.sort === 'best' ? 'Best first' : 'Newest first'}</button></div><div class="tiles"></div>` : `<p class="soft" id="found">${need ? 'Colors can’t be looked up right now.' : words.length > 1 ? 'No photo has all of that. Take a word out:' : 'No photo has that.'}</p>${words.length > 1 ? `<div class="chips">${words.map((x, k) => `<button data-x="${k}" aria-label="Take out ${esc(x.text)}">${esc(x.text)}<small>×</small></button>`).join('')}</div>` : ''}${c ? `<button class="big alt" data-side="${other}">See ${whole(c)} in ${Side.name(other)}</button>` : ''}`}`;
+    res.querySelectorAll('[data-side]').forEach(b => { b.onclick = () => { Side.set(b.dataset.side); turn(); }; }); if ($('#sort')) $('#sort').onclick = () => { M.sort = M.sort === 'best' ? 'newest' : 'best'; M.shown = PAGE; draw(); };
     res.querySelectorAll('[data-x]').forEach(b => { b.onclick = () => say(crits.filter(y => y.text !== words[+b.dataset.x].text).map(y => y.text).join(' ')); });
     if (list.length) tiles($('.tiles', res), M);
   }
-  const sides = c => `<div class="seg">${Object.keys(SIDE).map(k => `<button data-side="${k}" aria-pressed="${k === side}">${SIDE[k]}${c ? `<small>${whole(c[k])}</small>` : ''}</button>`).join('')}</div>`;
-  function turn(k) { side = k; Drive.store.set('bh.side', k); M.shown = PAGE; draw(); }
+  function sides(count) { const el = $('#sides'); if (!el || (P && P.side)) return; const h = Side.html({ count }); if (el.dataset.h === h) return; el.dataset.h = h; el.innerHTML = h; Side.wire(el, turn); }
+  function turn() { M.shown = PAGE; scrollTo(0, 0); draw(); }
   // Nothing typed yet: where to start.
   function first(res) {
-    const l = known(side), by = (kind, m) => l.filter(x => x.kind === kind).sort((a, b) => b.n - a.n).slice(0, m), seen = SEEN.map(([t, label]) => { const x = l.find(y => y.kind === 'tag' && y.key === t); return x && { ...x, label, text: label.toLowerCase() }; }).filter(Boolean).slice(0, 10), best = run('best').list.length, old = lately();
+    const l = known(Side.now()), by = (kind, m) => l.filter(x => x.kind === kind).sort((a, b) => b.n - a.n).slice(0, m), seen = SEEN.map(([t, label]) => { const x = l.find(y => y.kind === 'tag' && y.key === t); return x && { ...x, label, text: label.toLowerCase() }; }).filter(Boolean).slice(0, 10), best = run('best').list.length, old = lately();
     const chips = (title, x) => (x.length ? `<h3>${title}</h3><div class="chips">${x.map(y => `<button data-q="${esc(y.text)}">${esc(y.label)}${y.n ? `<small>${whole(y.n)}</small>` : ''}</button>`).join('')}</div>` : '');
-    res.innerHTML = sides() + chips('Lately', old.map(q => ({ text: q, label: q }))) + chips('Shoots', [...(best ? [{ text: 'best', label: '★ Top of the top', n: best }] : []), ...by('type', 7)]) + chips('Places', by('place', 9)) + chips('In the photo', seen);
-    res.querySelectorAll('[data-q]').forEach(b => { b.onclick = () => { $('#q').blur(); say(b.dataset.q); remember(); scrollTo(0, 0); }; }); res.querySelectorAll('[data-side]').forEach(b => { b.onclick = () => turn(b.dataset.side); });
+    res.innerHTML = chips('Lately', old.map(q => ({ text: q, label: q }))) + chips('Shoots', [...(best ? [{ text: 'best', label: '★ Top of the top', n: best }] : []), ...by('type', 7)]) + chips('Places', by('place', 9)) + chips('In the photo', seen);
+    res.querySelectorAll('[data-q]').forEach(b => { b.onclick = () => { $('#q').blur(); say(b.dataset.q); remember(); scrollTo(0, 0); }; });
   }
 
   // ---------- a grid that grows as you scroll ----------
@@ -137,7 +137,7 @@
   }
   function finishPick() { const { sel, done, at } = P; UI.back(UI.depth() - at, () => done(sel)); }
   function pick(o) {
-    const old = M, first = { name: 'find', hide: () => { clearTimeout(soon); P = null; M = old; } }, l = Drive.store.get('bh.side'); if (SIDE[l]) side = l; if (o.side) side = o.side;
+    const old = M, first = { name: 'find', hide: () => { clearTimeout(soon); P = null; M = old; } }; if (o.side) Side.set(o.side);
     P = { max: 20, word: 'Next', ...o, sel: [], have: new Set(o.have || []), at: UI.depth() }; const from = (o.rels || []).map(Rate.photo).find(Boolean);
     if (from && D) { shoot(from, first.hide); return; }
     M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ ...first, show: screen }); load().then(() => { if (UI.top().name === 'find') draw(); });
@@ -145,10 +145,10 @@
 
   // ---------- one shoot ----------
   function shoot(p, bye) {
-    const f = Rate.photo(p.rel); if (!f) return; const S = { list: null, shown: PAGE, folder: f.s.folder };
+    const f = Rate.photo(p.rel); if (!f) return; if (!P) Side.set((D.shoots[D.at.get(f.s.folder)] || f.s).side); const S = { list: null, shown: PAGE, folder: f.s.folder };
     UI.go({ name: 'shoot', hide: () => { if (bye) bye(); }, show: () => {
       const k = D.at.get(S.folder), s = D.shoots[k]; if (!s) { UI.back(); return; } S.list = run('', { shoot: k, sort: 'oldest' }).list;
-      $('#app').innerHTML = `<div class="page"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow"><h1>${esc(s.client || s.type)}</h1><p>${esc([s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '))}</p></div>${P && bye ? `<button class="round" id="allp" aria-label="Search all photos">${icon('search')}</button>` : ''}</header><p class="soft">${P ? `Tap ${P.max === 1 ? 'the one you want' : 'photos to pick them'}. Hold one to look closer.` : n(S.list.length, 'photo')}</p><div class="tiles"></div>${P ? foot() : App.saves() ? `<div class="foot"><button class="big alt" id="mkpost">Make a post from this shoot</button></div>` : ''}</div>`;
+      $('#app').innerHTML = `<div class="page"><div class="band"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow">${Side.tag(s.side)}<h1>${esc(s.client || s.type)}</h1><p>${esc([s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '))}</p></div>${P && bye ? `<button class="round" id="allp" aria-label="Search all photos">${icon('search')}</button>` : ''}</header></div><p class="soft">${P ? `Tap ${P.max === 1 ? 'the one you want' : 'photos to pick them'}. Hold one to look closer.` : n(S.list.length, 'photo')}</p><div class="tiles"></div>${P ? foot() : App.saves() ? `<div class="foot"><button class="big alt" id="mkpost">Make a post from this shoot</button></div>` : ''}</div>`;
       $('#back').onclick = UI.back; tiles($('.tiles'), S); wireFoot(); if ($('#mkpost')) $('#mkpost').onclick = () => Make.start({ from: S.list[0].rel });
       if ($('#allp')) $('#allp').onclick = () => { const old = M; M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ name: 'find', show: screen, hide: () => { clearTimeout(soon); M = old; } }); $('#q').focus(); };
     } });
@@ -195,5 +195,5 @@
 
   // The lists may have changed since: what you're looking at stays, the next search uses the new ones.
   function again() { if (!D && !(UI.top() && UI.top().name === 'find')) return; load().then(() => { const t = UI.top(); if (t && t.name === 'find' && D && document.activeElement !== $('#q')) { const y = scrollY; draw(); scrollTo(0, y); } else if (t && t.name === 'photo' && V) stars(); }); }
-  window.Find = { open, pick, shoot, nice, data: () => D, why: () => why, again, run, load, ready: () => !!D, reset: () => { D = null; made = []; why = ''; colors = null; M = V = P = null; ideas = {}; [LAST, 'bh.side'].forEach(k => Drive.store.set(k, null)); } };
+  window.Find = { open, pick, shoot, nice, data: () => D, why: () => why, again, run, load, ready: () => !!D, reset: () => { D = null; made = []; why = ''; colors = null; M = V = P = null; ideas = {}; Drive.store.set(LAST, null); } };
 })();

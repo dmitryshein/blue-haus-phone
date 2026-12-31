@@ -24,11 +24,11 @@
     if (!Kit.ready()) { $('#app').innerHTML = `<div class="page make">${head(me)}<p class="soft">${esc(Kit.why())}</p><button class="big alt" id="retry">Try again</button></div>`; $('#back').onclick = UI.back; $('#retry').onclick = () => begin(me); return; }
     Kit.sync(); const ok = r => !!Rate.photo(r) && Kit.S().relIndex.has(r);
     if (!me.x) { const rels = me.o.rels.filter(ok), s = Kit.shootOf(rels[0]), side = (s && s.side) || 'weddings', R = Kit.on(side); me.x = R.Posts.fresh({ side, to: '', rels: rels.slice(0, 20), name: s ? R.Copy.postName(s) : '', date: me.o.date || null }); me.dirty = rels.length > 0; }
-    me.side = me.x.side || Posts.side(me.x); const l = me.x.rels.filter(ok); if (l.length < me.x.rels.length) { me.out = me.x.rels.length - l.length; me.x.rels = l; me.dirty = me.dirty || !me.o.idea; }
+    me.side = me.x.side || Posts.side(me.x); Side.set(me.side); const l = me.x.rels.filter(ok); if (l.length < me.x.rels.length) { me.out = me.x.rels.length - l.length; me.x.rels = l; me.dirty = me.dirty || !me.o.idea; }
     me.ok = true; words(me); Notes.load().then(() => { if (E === me && !typing()) paint(); }); paint();
   }
   const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName) || UI.typing();
-  const head = me => `<header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><h1 class="grow">${me.first ? 'Change the post' : 'New post'}</h1></header>`;
+  const head = me => `<div class="band"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow">${Side.tag(me.side || Side.now())}<h1>${me.first ? 'Change the post' : 'New post'}</h1></div></header></div>`;
 
   // ---------- words to start from ----------
   // Only fills what's empty or what this wrote before, and never on a post that's been pitched.
