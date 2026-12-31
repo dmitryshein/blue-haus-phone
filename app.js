@@ -56,7 +56,7 @@
     busyDoor('Checking that this phone can save');
     try { T.save = await Drive.test(A.dirs.sel); A.saves = true; S.set(TRIED, A.account); } catch (e) { if (e.tap || e.offline) throw e; A.saves = false; fault = `This phone can’t save yet: ${e.message}`; }
   }
-  const reset = () => [Side, Edits, Rate, Posts, Out, Find, Health, Kit, Notes, Make, Cal, Ideas, Progress].forEach(x => x.reset());
+  const reset = () => [Side, Edits, Rate, Posts, Out, Find, Health, Kit, Notes, Make, Cal, Ideas, Progress, Crop, Grid, Guide].forEach(x => x.reset());
   function leave() { Drive.signOut(); Drive.drop(); reset(); ['bh.who', TRIED].forEach(k => S.set(k, null)); location.replace(location.pathname); }
 
   // ---------- the first screen ----------
@@ -73,15 +73,15 @@
   async function refresh(force) {
     if (!A || !Drive.live() || going || (!force && Date.now() - seen < 45e3)) return;
     seen = Date.now(); Edits.again(); Rate.retry(); Posts.again(); Health.again(); Progress.again(); const t = performance.now(), took = k => { if (!T[k]) T[k] = performance.now() - t; };
-    await Promise.all([Edits.load().then(() => { took('edits'); draw(); }), Posts.load().then(() => { took('posts'); draw(); Posts.again(); }), Rate.load().then(() => { took('lists'); part('#hrate', Rate.home); draw(); Posts.again(); Find.again(); })]);
+    await Promise.all([Edits.load().then(() => { took('edits'); draw(); }), Posts.load().then(() => { took('posts'); draw(); Posts.again(); Grid.again(); }), Rate.load().then(() => { took('lists'); part('#hrate', Rate.home); draw(); Posts.again(); Find.again(); })]);
   }
   // Something was changed here: whatever's on screen shows it.
-  const changed = () => { if (UI.top().name === 'home') home(); Posts.again(); Cal.again(); Ideas.again(); };
+  const changed = () => { if (UI.top().name === 'home') home(); Posts.again(); Cal.again(); Grid.again(); Ideas.again(); };
   // Back from another app, or the signal is back: what didn't work before is tried again by itself.
   const back = force => { if (document.hidden) return; if (!A && !going && $('#again')) enter(); else refresh(force); };
   document.addEventListener('visibilitychange', () => back()); addEventListener('online', () => back(true));
   let left = 0; // something was saved: what's on screen may have changed with it
-  Drive.on.saving = s => { if (left && !s.left && A && UI.top()) setTimeout(() => { draw(); Posts.again(); Cal.again(); }); left = s.left; const d = $('#dot') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'dot' })); d.hidden = !s.problem; d.textContent = s.problem ? `${s.problem} ${s.left ? 'Kept on this phone.' : ''}` : ''; if (A && !Drive.live()) bar(); const l = $('#saved'); if (l) l.textContent = savedText(); };
+  Drive.on.saving = s => { if (left && !s.left && A && UI.top()) setTimeout(() => { draw(); Posts.again(); Cal.again(); Grid.again(); }); left = s.left; const d = $('#dot') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'dot' })); d.hidden = !s.problem; d.textContent = s.problem ? `${s.problem} ${s.left ? 'Kept on this phone.' : ''}` : ''; if (A && !Drive.live()) bar(); const l = $('#saved'); if (l) l.textContent = savedText(); };
 
   // ---------- settings ----------
   const savedText = () => (Drive.waiting() ? `${n(Drive.waiting(), 'change')} still to save` : 'Everything is saved');

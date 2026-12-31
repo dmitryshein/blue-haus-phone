@@ -1,6 +1,6 @@
 // Making a post, or changing one: photos, where it goes, words, a day, and the pitch. What a post is, its
-// starter words, its checks and the pitch itself are the Mac's own rules (rules.js). Adjusting a crop by
-// hand stays on the Mac.
+// starter words, its checks and the pitch itself are the Mac's own rules (rules.js). Moving a photo in its
+// frame by hand is in crop.js.
 (() => {
   const { $, esc, n, icon, toast } = UI, { TO, toOf } = Lists, copy = v => JSON.parse(JSON.stringify(v)), P = () => App.nameOf(App.them());
   const SITE = { weddings: 'bluehausphotography.com', headshots: 'bluehausheadshots.com' }, LIMIT = { post: 2200, pin: 800, google: 1500 };
@@ -57,12 +57,13 @@
       google: () => `${special ? `${field('title', 'Title')}<div class="pair">${field('start', 'Starts', 'type="date"')}${field('end', 'Ends', 'type="date"')}</div>` : ''}${text('Text', 6, 'What’s new?')}${x.kind === 'offer' ? field('code', 'Offer code') : `<label class="field"><span>Button</span><select data-k="button">${Object.entries(R.Posts.BUTTONS).map(([k, l]) => `<option value="${k}" ${(x.button || 'none') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`}${link('Link')}` }[to]();
   }
   function paint() {
+    if (UI.top().name !== 'make') return; // something's open on top of it: it's drawn when that closes
     const me = E, x = me.x, to = toOf(x), k = x.rels.length, y = $('.make #name') ? scrollY : 0, at = $('#strip') ? $('#strip').scrollLeft : 0, said = me.first ? Lists.lastNote(me.first) : null;
     $('#app').innerHTML = `<div class="page make">${head(me)}
       ${said && said.by !== App.me() ? `<div class="said-by">“${esc(said.note)}”<small>${esc(App.nameOf(said.by))}, ${esc(Kit.ago(said.at))}</small></div>` : ''}${me.out ? `<p class="note bad">${icon('x')}<span>${n(me.out, 'photo')} can’t be used anymore, so ${me.out === 1 ? 'it’s' : 'they’re'} out.</span></p>` : ''}
       <label class="field"><span>Name</span><input id="name" data-k="name" maxlength="120" value="${esc(x.name || '')}" placeholder="Name this post"></label>
-      <section><h3>Where is it going?</h3><div class="chips" id="to">${Object.entries(TO).map(([t, p]) => `<button data-to="${t}" aria-pressed="${t === to}">${esc({ google: 'Google' }[t] || p.label)}</button>`).join('')}</div></section>
-      <section><h3>Photos</h3>${k ? `<div class="strip ${k > 1 ? '' : 'lone'}" id="strip">${x.rels.map((r, i) => `<button class="frame" data-f="${i}" aria-label="Photo ${i + 1} of ${k}. Move it or take it out"></button>`).join('')}</div>${k > 1 ? `<p id="nth">1 of ${k}</p>` : ''}<p class="soft mid">Tap a photo to move it or take it out.</p>` : '<p class="soft">No photos in it.</p>'}${Notes.lines(x.rels)}
+      <section><h3>Where is it going?</h3><div class="chips" id="to">${Object.entries(TO).map(([t, p]) => `<button data-to="${t}" aria-pressed="${t === to}">${esc({ google: 'Google' }[t] || p.label)}</button>`).join('')}</div>${to ? `<button class="tipl" id="tips">${icon('book')}<span>Best practices for ${esc({ google: 'Google' }[TO[to].place] || TO[to].place[0].toUpperCase() + TO[to].place.slice(1))}</span></button>` : ''}</section>
+      <section><h3>Photos</h3>${k ? `<div class="strip ${k > 1 ? '' : 'lone'}" id="strip">${x.rels.map((r, i) => `<button class="frame" data-f="${i}" aria-label="Photo ${i + 1} of ${k}. Crop it, move it or take it out"></button>`).join('')}</div>${k > 1 ? `<p id="nth">1 of ${k}</p>` : ''}<p class="soft mid">Tap a photo to crop it, move it or take it out.</p>` : '<p class="soft">No photos in it.</p>'}${Notes.lines(x.rels)}
       ${to && k >= TO[to].max ? '' : `<button class="big alt" id="add">${icon('plus')} Add photos</button>`}</section>
       ${to ? `<section class="form">${form()}</section>` : '<p class="soft">Pick where it’s going, and it starts the words for you.</p>'}
       <div class="pair"><label class="field"><span>Day (optional)</span><input type="date" data-k="date" value="${esc(x.date || '')}"></label><label class="field"><span>Time (optional)</span><input type="time" data-k="time" value="${esc(x.time || '')}" ${x.date ? '' : 'disabled'}></label></div>
@@ -70,7 +71,7 @@
       <button class="link" id="off"></button><div class="foot"><button class="big" id="go"></button></div></div>`;
     $('#back').onclick = UI.back; $('#to').onclick = e => { const b = e.target.closest('button'); if (b) setTo(b.dataset.to); };
     document.querySelectorAll('.make [data-k]').forEach(i => { i.oninput = i.onchange = () => type(i.dataset.k, i.value); }); $('#tell').oninput = e => { me.note = e.target.value; };
-    if ($('#add')) $('#add').onclick = add; if ($('#fresh')) $('#fresh').onclick = again; $('#go').onclick = go; $('#off').onclick = off;
+    if ($('#tips')) $('#tips').onclick = () => Guide.open(TO[to].place); if ($('#add')) $('#add').onclick = add; if ($('#fresh')) $('#fresh').onclick = again; $('#go').onclick = go; $('#off').onclick = off;
     if (k) { Posts.frames(x, { tap: photo, part: .4 }); $('#strip').scrollLeft = at; Posts.nth(); } scrollTo(0, y); stand();
   }
   function type(k, v) {
@@ -91,8 +92,9 @@
 
   // ---------- the photos ----------
   function photo(i) {
-    const me = E, x = me.x, k = x.rels.length, r = x.rels[i], s = UI.open(`<h2>Photo ${i + 1} of ${k}</h2>${k > 1 ? `<h3>Where should it go?</h3><div class="chips">${x.rels.map((_, j) => `<button data-j="${j}" aria-pressed="${j === i}">${j ? j + 1 : 'Cover'}</button>`).join('')}</div>` : ''}<button class="big alt" id="near">Look closer</button><button class="big alt" id="sayit">${Notes.of(r).length ? 'See the notes on it' : 'Leave a note on it'}</button><button class="big alt" id="outp">Take it out</button>`);
+    const me = E, x = me.x, k = x.rels.length, r = x.rels[i], s = UI.open(`<h2>Photo ${i + 1} of ${k}</h2>${k > 1 ? `<h3>Where should it go?</h3><div class="chips">${x.rels.map((_, j) => `<button data-j="${j}" aria-pressed="${j === i}">${j ? j + 1 : 'Cover'}</button>`).join('')}</div>` : ''}${toOf(x) ? '<button class="big alt" id="cropit">Crop it by hand</button>' : ''}<button class="big alt" id="near">Look closer</button><button class="big alt" id="sayit">${Notes.of(r).length ? 'See the notes on it' : 'Leave a note on it'}</button><button class="big alt" id="outp">Take it out</button>`);
     s.querySelectorAll('[data-j]').forEach(b => { b.onclick = () => { const j = +b.dataset.j; UI.shut(); if (j === i) return; const l = x.rels.filter((_, q) => q !== i); l.splice(j, 0, r); x.rels = l; changed(me); const f = $(`.frame[data-f="${j}"]`), st = $('#strip'); if (f) { st.scrollLeft = f.offsetLeft - st.offsetLeft - (st.clientWidth - f.offsetWidth) / 2; Posts.nth(); } }; });
+    if ($('#cropit', s)) $('#cropit', s).onclick = () => { UI.shut(); Crop.open(() => me.x, i, () => { me.dirty = true; }); };
     $('#near', s).onclick = () => { UI.shut(); const p = Rate.photo(r); if (p) Rate.picture(p).then(u => UI.view(u, ''), e => toast(e.message)); };
     $('#sayit', s).onclick = () => { UI.shut(); Notes.open(r, () => { if (E === me) paint(); }); };
     $('#outp', s).onclick = () => { UI.shut(); const was = x.rels; x.rels = was.filter(q => q !== r); changed(me); toast('Taken out', 'Undo', () => { if (E !== me) return; x.rels = was; changed(me); }); };

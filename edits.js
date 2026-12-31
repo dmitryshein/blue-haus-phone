@@ -120,9 +120,10 @@
 
   // ---------- marks ----------
   const put = (f, v) => Drive.change('edits', { op: 'mark', folder: E.c.name, key: f.key, v: v ? { ...v, size: f.size, pick: f.pick, by: App.me(), at: new Date().toISOString() } : null });
-  function good() { const f = E.c.files[E.i]; if (state(f, marks(E.c), E.c.files).s === 'good') { put(f, null); paint(); return; } put(f, { ok: 1 }); paint(); next(); }
+  function good() { const f = E && E.c.files[E.i]; if (!f) return; if (state(f, marks(E.c), E.c.files).s === 'good') { put(f, null); paint(); return; } put(f, { ok: 1 }); paint(); next(); }
   function fix() {
-    const f = E.c.files[E.i], st = state(f, marks(E.c), E.c.files), was = st.s === 'fix', me = E;
+    const f = E && E.c.files[E.i]; if (!f) return; // tapped while the last one was closing
+    const st = state(f, marks(E.c), E.c.files), was = st.s === 'fix', me = E;
     const s = UI.open(`<h2>What should change?</h2><div class="chips">${SAY.map(t => `<button data-say="${esc(t)}">${esc(t)}</button>`).join('')}</div><textarea id="text" rows="3" maxlength="400" placeholder="A few words, or leave it empty"></textarea><button class="big" id="save">Save and go on</button>${was ? '<button class="big alt" id="off">It’s fine after all</button>' : ''}`), t = $('#text', s);
     t.value = was ? st.m.note || '' : '';
     s.querySelectorAll('[data-say]').forEach(b => { b.onclick = () => { const v = t.value.trim(); t.value = v ? `${v.replace(/[.,]$/, '')}, ${b.dataset.say.toLowerCase()}` : b.dataset.say; }; });

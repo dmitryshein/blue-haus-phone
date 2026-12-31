@@ -17,7 +17,7 @@
       const sel = App.dirs().sel, { list, over, stamp, file } = Rate.data(), tg = file('photo_tags.csv'), sh = file('shoots.csv');
       if (!made.length) { Drive.addList('names', sel, '_names.json'); Drive.addList('vendors', sel, '_vendors.json'); const l = await Drive.child(sel, '_labels'); if (l) ['labels', ...App.people().map(p => p.id)].forEach(k => Drive.addList('label:' + k, l.id, k + '.json')); D = null; made = [!!l]; }
       const soft = k => Drive.load(k).catch(e => { if (e.tap || e.offline) throw e; return {}; }), own = made[0] ? ['labels', ...App.people().map(p => p.id)].map(k => 'label:' + k) : [];
-      const [tags, sheet, names, ven, ...lab] = await Promise.all([tg ? Drive.big(tg) : '', sh ? Drive.big(sh) : '', soft('names'), soft('vendors'), ...own.map(soft)]);
+      const [, tags, sheet, names, ven, ...lab] = await Promise.all([Drive.load('used').catch(() => {}), tg ? Drive.big(tg) : '', sh ? Drive.big(sh) : '', soft('names'), soft('vendors'), ...own.map(soft)]);
       const now = [made[0], list, stamp, tg && tg.id + tg.modifiedTime, sh && sh.id + sh.modifiedTime, names, ven, ...lab]; why = '';
       if (D && now.every((v, k) => v === made[k])) return;
       const next = Lists.archive(list, tags, sheet, over, names), defs = Lists.labelDefs(lab[0]);
@@ -25,13 +25,19 @@
       hasLabel = Lists.labelsOn(lab.slice(1)); next.labelDefs = defs; Search.build(next); D = next; made = now; ideas = {};
     } catch (e) { why = e.message; if (e.tap && D) why = ''; }
   }
+  // What was used already, anywhere: the same rule as “Photos never used” on the Mac. null: not known right now.
+  let was = { t: null, by: null };
+  const gone = () => { if (!Drive.has('used')) return null; const t = Lists.obj(Drive.value('used')).t || ''; if (was.t !== t || !was.by) was = { t, by: Kit.usedOf(t) }; return was.by; };
+  // Labels, as they are right now: also the ones only just put on.
+  const marks = () => { if (made[0]) hasLabel = Lists.labelsOn(App.people().map(p => Drive.value('label:' + p.id))); return hasLabel; }, defs = () => (D ? D.labelDefs : []);
   // Colors are a list of their own, and a big one: only fetched when someone asks for a color.
   let painting = null;
   const paintbox = () => painting || (painting = (async () => { const f = await Drive.child(App.dirs().sel, '_colors.json', 'id,name,modifiedTime'); colors = f ? JSON.parse(await Drive.big(f)) : {}; Search.setColors({ match: (rel, k, v) => Lists.color(colors[rel], k, v) }); })().finally(() => { painting = null; }));
 
-  function run(q, { shoot = null, where = Side.now(), sort = 'best' } = {}) {
+  function run(q, { shoot = null, where = Side.now(), sort = 'best', fresh = false } = {}) {
+    const out = fresh ? gone() || {} : {};
     const [a, b] = Rate.two(); for (const p of D.photos) p.hero = !!a && !!b && a[p.rel] >= 4 && b[p.rel] >= 4;
-    const r = Search.run(q, { types: new Set(), seasons: new Set(), years: new Set(), labels: new Set(), orient: '', shoot, sort, hasLabel, allowed: shoot == null ? D.shoots.map(s => s.side === where) : null, keep: p => !!Rate.photo(p.rel) });
+    const r = Search.run(q, { types: new Set(), seasons: new Set(), years: new Set(), labels: new Set(), orient: '', shoot, sort, hasLabel: marks(), allowed: shoot == null ? D.shoots.map(s => s.side === where) : null, keep: p => !!Rate.photo(p.rel) && !Object.hasOwn(out, p.rel) });
     return { list: r.results.map(i => D.photos[i]), crits: r.crits };
   }
   const top = p => p.hero, shootOf = p => p.shoot;
@@ -59,7 +65,7 @@
   // ---------- the search screen ----------
   const lately = () => { const l = Drive.store.get(LAST); return Array.isArray(l) ? l : []; };
   const remember = () => { const q = M && M.q.trim(); if (q && M.list && M.list.length) Drive.store.set(LAST, [q, ...lately().filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 6)); };
-  function open() { M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ show: screen, hide: () => { clearTimeout(soon); }, name: 'find' }); $('#q').focus(); load().then(() => { if (UI.top().name === 'find') draw(); }); }
+  function open() { M = { q: '', sort: 'best', fresh: false, list: null, shown: PAGE }; UI.go({ show: screen, hide: () => { clearTimeout(soon); }, name: 'find' }); $('#q').focus(); load().then(() => { if (UI.top().name === 'find') draw(); }); }
   function screen() {
     $('#app').innerHTML = `<div class="page find"><div class="band"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><label class="ask">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="120" aria-label="Search your photos" placeholder="fall proposal vertical"><button id="wipe" type="button" aria-label="Clear">${icon('x')}</button></label></header><div id="sides">${P && P.side ? '' : Side.html()}</div></div><div class="chips slide" id="sug"></div>${P ? `<p class="soft" id="how">${P.max === 1 ? 'Tap the one you want.' : 'Tap photos to pick them.'} Hold one to look closer.</p>` : ''}<div id="res"></div>${foot()}</div>`; wireFoot();
     const q = $('#q'); q.value = M.q; $('#back').onclick = UI.back; $('#wipe').onclick = e => { e.preventDefault(); say(''); q.focus(); };
@@ -76,16 +82,24 @@
     const w = document.activeElement === $('#q') || !afresh ? finish(M.q) : [];
     sug.innerHTML = w.map((x, k) => `<button data-w="${k}">${esc(x.label)}<small>${whole(x.n)}</small></button>`).join('');
     sug.querySelectorAll('button').forEach(b => { b.onpointerdown = e => e.preventDefault(); b.onclick = () => { const x = w[+b.dataset.w], all = M.q.trim().split(/\s+/); say([...all.slice(0, all.length - x.k), x.text].join(' ') + ' '); }; });
-    const side = Side.now(); if (!q) { M.list = null; M.key = ''; sides(); first(res); return; }
+    const side = Side.now(); if (!q && !M.fresh) { M.list = null; M.key = ''; sides(); first(res); return; }
     const need = Search.parse(q).some(c => c.kind === 'color') && !colors;
     if (need && M.nocolor !== q) { M.key = ''; res.innerHTML = '<div class="spin"></div><p class="soft">Looking at the colors</p>'; paintbox().catch(() => { M.nocolor = q; }).then(() => draw()); return; }
-    const got = { weddings: run(q, { where: 'weddings', sort: M.sort }), headshots: run(q, { where: 'headshots', sort: M.sort }) }, { list, crits } = got[side], other = Side.other(), c = P && P.side ? 0 : got[other].list.length; sides({ weddings: got.weddings.list.length, headshots: got.headshots.list.length });
-    const key = JSON.stringify([side, M.sort, c, need, list.length > 600 ? [list.length, list.slice(0, 600).map(p => p.rel + p.hero)] : list.map(p => p.rel + p.hero), list.length ? 0 : q]); M.list = list; if (key === M.key && res.firstChild && !afresh) return; M.key = key;
+    const got = { weddings: run(q, { where: 'weddings', sort: M.sort, fresh: M.fresh }), headshots: run(q, { where: 'headshots', sort: M.sort, fresh: M.fresh }) }, { list, crits } = got[side], other = Side.other(), c = P && P.side ? 0 : got[other].list.length; sides({ weddings: got.weddings.list.length, headshots: got.headshots.list.length });
+    const posted = M.fresh && !list.length ? run(q).list.length : 0, key = JSON.stringify([side, M.sort, M.fresh, posted, c, need, list.length > 600 ? [list.length, list.slice(0, 600).map(p => p.rel + p.hero)] : list.map(p => p.rel + p.hero), list.length ? 0 : q]); M.list = list; if (key === M.key && res.firstChild && !afresh) return; M.key = key;
     const words = crits.filter((x, k) => crits.findIndex(y => y.text === x.text) === k);
-    res.innerHTML = `${list.length ? `<div class="head"><p class="soft" id="found">${n(list.length, 'photo')}</p><button id="sort">${M.sort === 'best' ? 'Best first' : 'Newest first'}</button></div><div class="tiles"></div>` : `<p class="soft" id="found">${need ? 'Colors can’t be looked up right now.' : words.length > 1 ? 'No photo has all of that. Take a word out:' : 'No photo has that.'}</p>${words.length > 1 ? `<div class="chips">${words.map((x, k) => `<button data-x="${k}" aria-label="Take out ${esc(x.text)}">${esc(x.text)}<small>×</small></button>`).join('')}</div>` : ''}${c ? `<button class="big alt" data-side="${other}">See ${whole(c)} in ${Side.name(other)}</button>` : ''}`}`;
-    res.querySelectorAll('[data-side]').forEach(b => { b.onclick = () => { Side.set(b.dataset.side); turn(); }; }); if ($('#sort')) $('#sort').onclick = () => { M.sort = M.sort === 'best' ? 'newest' : 'best'; M.shown = PAGE; draw(); };
+    res.innerHTML = `<div class="head sort">${freshChip()}${list.length ? `<button id="sort">${M.sort === 'best' ? 'Best first' : 'Newest first'}</button>` : ''}</div>${list.length ? `<p class="soft" id="found">${n(list.length, 'photo')}${M.fresh ? ' not posted yet' : ''}</p><div class="tiles"></div>` : `<p class="soft" id="found">${need ? 'Colors can’t be looked up right now.' : posted ? 'All of these were posted or used already.' : words.length > 1 ? 'No photo has all of that. Take a word out:' : 'No photo has that.'}</p>${posted ? `<button class="big alt" id="anyway">Show ${posted === 1 ? 'it' : `all ${whole(posted)}`} anyway</button>` : words.length > 1 ? `<div class="chips">${words.map((x, k) => `<button data-x="${k}" aria-label="Take out ${esc(x.text)}">${esc(x.text)}<small>×</small></button>`).join('')}</div>` : ''}${c ? `<button class="big alt" data-side="${other}">See ${whole(c)} in ${Side.name(other)}</button>` : ''}`}`;
+    res.querySelectorAll('[data-side]').forEach(b => { b.onclick = () => { Side.set(b.dataset.side); turn(); }; }); wireFresh(res); if ($('#anyway')) $('#anyway').onclick = $('#fresh').onclick; if ($('#sort')) $('#sort').onclick = () => { M.sort = M.sort === 'best' ? 'newest' : 'best'; M.shown = PAGE; draw(); };
     res.querySelectorAll('[data-x]').forEach(b => { b.onclick = () => say(crits.filter(y => y.text !== words[+b.dataset.x].text).map(y => y.text).join(' ')); });
     if (list.length) tiles($('.tiles', res), M);
+  }
+  // One tap hides everything that was used already.
+  const freshChip = () => `<div class="chips"><button id="fresh" aria-pressed="${!!M.fresh}">${M.fresh ? icon('check') : ''}Not posted yet</button></div>`;
+  function wireFresh(res) {
+    const b = $('#fresh', res); if (b) b.onclick = async () => {
+      if (!M.fresh && !gone()) { b.disabled = true; try { await Drive.load('used'); } catch (e) { toast(e.tap ? 'Google needs a tap to go on.' : 'Couldn’t look up what was posted.'); b.disabled = false; return; } if (!b.isConnected) return; }
+      M.fresh = !M.fresh; M.shown = PAGE; draw(); scrollTo(0, 0);
+    };
   }
   function sides(count) { const el = $('#sides'); if (!el || (P && P.side)) return; const h = Side.html({ count }); if (el.dataset.h === h) return; el.dataset.h = h; el.innerHTML = h; Side.wire(el, turn); }
   function turn() { M.shown = PAGE; scrollTo(0, 0); draw(); }
@@ -93,8 +107,9 @@
   function first(res) {
     const l = known(Side.now()), by = (kind, m) => l.filter(x => x.kind === kind).sort((a, b) => b.n - a.n).slice(0, m), seen = SEEN.map(([t, label]) => { const x = l.find(y => y.kind === 'tag' && y.key === t); return x && { ...x, label, text: label.toLowerCase() }; }).filter(Boolean).slice(0, 10), best = run('best').list.length, old = lately();
     const chips = (title, x) => (x.length ? `<h3>${title}</h3><div class="chips">${x.map(y => `<button data-q="${esc(y.text)}">${esc(y.label)}${y.n ? `<small>${whole(y.n)}</small>` : ''}</button>`).join('')}</div>` : '');
-    res.innerHTML = chips('Lately', old.map(q => ({ text: q, label: q }))) + chips('Shoots', [...(best ? [{ text: 'best', label: '★ Top of the top', n: best }] : []), ...by('type', 7)]) + chips('Places', by('place', 9)) + chips('In the photo', seen);
-    res.querySelectorAll('[data-q]').forEach(b => { b.onclick = () => { $('#q').blur(); say(b.dataset.q); remember(); scrollTo(0, 0); }; });
+    const has = marks(), tagged = defs().map(d => ({ text: d.name.toLowerCase(), label: d.name, n: D.photos.reduce((k, p) => k + (D.shoots[p.s].side === Side.now() && has(p.rel, d.id) && Rate.photo(p.rel) ? 1 : 0), 0) })).filter(x => x.n);
+    res.innerHTML = freshChip() + chips('Lately', old.map(q => ({ text: q, label: q }))) + chips('Shoots', [...(best ? [{ text: 'best', label: '★ Top of the top', n: best }] : []), ...by('type', 7)]) + chips('Labels', tagged) + chips('Places', by('place', 9)) + chips('In the photo', seen);
+    wireFresh(res); res.querySelectorAll('[data-q]').forEach(b => { b.onclick = () => { $('#q').blur(); say(b.dataset.q); remember(); scrollTo(0, 0); }; });
   }
 
   // ---------- a grid that grows as you scroll ----------
@@ -140,17 +155,18 @@
     const old = M, first = { name: 'find', hide: () => { clearTimeout(soon); P = null; M = old; } }; if (o.side) Side.set(o.side);
     P = { max: 20, word: 'Next', ...o, sel: [], have: new Set(o.have || []), at: UI.depth() }; const from = (o.rels || []).map(Rate.photo).find(Boolean);
     if (from && D) { shoot(from, first.hide); return; }
-    M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ ...first, show: screen }); load().then(() => { if (UI.top().name === 'find') draw(); });
+    M = { q: '', sort: 'best', fresh: false, list: null, shown: PAGE }; UI.go({ ...first, show: screen }); load().then(() => { if (UI.top().name === 'find') draw(); });
   }
 
   // ---------- one shoot ----------
   function shoot(p, bye) {
     const f = Rate.photo(p.rel); if (!f) return; if (!P) Side.set((D.shoots[D.at.get(f.s.folder)] || f.s).side); const S = { list: null, shown: PAGE, folder: f.s.folder };
     UI.go({ name: 'shoot', hide: () => { if (bye) bye(); }, show: () => {
-      const k = D.at.get(S.folder), s = D.shoots[k]; if (!s) { UI.back(); return; } S.list = run('', { shoot: k, sort: 'oldest' }).list;
-      $('#app').innerHTML = `<div class="page"><div class="band"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow">${Side.tag(s.side)}<h1>${esc(s.client || s.type)}</h1><p>${esc([s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '))}</p></div>${P && bye ? `<button class="round" id="allp" aria-label="Search all photos">${icon('search')}</button>` : ''}</header></div><p class="soft">${P ? `Tap ${P.max === 1 ? 'the one you want' : 'photos to pick them'}. Hold one to look closer.` : n(S.list.length, 'photo')}</p><div class="tiles"></div>${P ? foot() : App.saves() ? `<div class="foot"><button class="big alt" id="mkpost">Make a post from this shoot</button></div>` : ''}</div>`;
+      const k = D.at.get(S.folder), s = D.shoots[k]; if (!s) { UI.back(); return; } const all = run('', { shoot: k, sort: 'oldest' }).list, left = gone() ? run('', { shoot: k, sort: 'oldest', fresh: true }).list : all, some = left.length < all.length; S.list = S.fresh && some ? left : all;
+      $('#app').innerHTML = `<div class="page"><div class="band"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow">${Side.tag(s.side)}<h1>${esc(s.client || s.type)}</h1><p>${esc([s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '))}</p></div>${P && bye ? `<button class="round" id="allp" aria-label="Search all photos">${icon('search')}</button>` : ''}</header></div><p class="soft">${P ? `Tap ${P.max === 1 ? 'the one you want' : 'photos to pick them'}. Hold one to look closer.` : n(S.list.length, 'photo')}</p>${some ? `<div class="chips"><button id="fresh" aria-pressed="${!!S.fresh}">${S.fresh ? icon('check') : ''}Not posted yet</button></div>` : ''}<div class="tiles"></div>${P ? foot() : App.saves() ? `<div class="foot"><button class="big alt" id="mkpost">Make a post from this shoot</button></div>` : ''}</div>`;
+      if ($('#fresh')) $('#fresh').onclick = () => { S.fresh = !S.fresh; S.shown = PAGE; UI.top().show(); };
       $('#back').onclick = UI.back; tiles($('.tiles'), S); wireFoot(); if ($('#mkpost')) $('#mkpost').onclick = () => Make.start({ from: S.list[0].rel });
-      if ($('#allp')) $('#allp').onclick = () => { const old = M; M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ name: 'find', show: screen, hide: () => { clearTimeout(soon); M = old; } }); $('#q').focus(); };
+      if ($('#allp')) $('#allp').onclick = () => { const old = M; M = { q: '', sort: 'best', fresh: false, list: null, shown: PAGE }; UI.go({ name: 'find', show: screen, hide: () => { clearTimeout(soon); M = old; } }); $('#q').focus(); };
     } });
   }
 
@@ -158,16 +174,31 @@
   let V = null, turnNo = 0;
   function one(S, k) { S.at = k; UI.go({ name: 'photo', hide: () => { V = null; Drive.flush(); }, show: () => { V = { S, k: S.at }; frame(); } }); }
   function frame() {
-    $('#app').innerHTML = `<div class="full photo"><header class="top"><button class="round" id="back" aria-label="All photos">${icon('back')}</button><div class="grow"><h1 id="whose"></h1><p id="where"></p></div><span class="soft" id="nof"></span></header><div class="stage" id="stage"></div><div class="stars" id="stars">${[1, 2, 3, 4, 5].map(v => `<button data-s="${v}" aria-label="${v} star${v > 1 ? 's' : ''}">${icon('star')}</button>`).join('')}</div><p id="said2"></p><button id="notes" hidden></button><div class="two acts">${V.S.folder ? '' : `<button id="whole">${icon('all')}<span>Whole shoot</span></button>`}<button id="note">${icon('note')}<span>Note</span></button><button id="mkpost" ${App.saves() ? '' : 'disabled'}>${icon('post')}<span>Make a post</span></button><button id="send" disabled>${icon('share')}<span>Save or share</span></button></div></div>`;
-    $('.two').style.gridTemplateColumns = `repeat(${$('.two').children.length}, minmax(0, 1fr))`; $('#note').onclick = $('#notes').onclick = () => { const p = cur(); if (p) Notes.open(p.rel, notes); }; $('#mkpost').onclick = () => { const p = cur(); if (p) Make.start({ rels: [p.rel] }); }; Notes.load().then(notes);
+    $('#app').innerHTML = `<div class="full photo"><header class="top"><button class="round" id="back" aria-label="All photos">${icon('back')}</button><div class="grow"><h1 id="whose"></h1><p id="where"></p></div><span class="soft" id="nof"></span></header><div class="stage" id="stage"></div><div class="stars" id="stars">${[1, 2, 3, 4, 5].map(v => `<button data-s="${v}" aria-label="${v} star${v > 1 ? 's' : ''}">${icon('star')}</button>`).join('')}</div><p id="said2"></p><button id="tags" hidden></button><button id="notes" hidden></button><div class="two acts">${V.S.folder ? '' : `<button id="whole">${icon('all')}<span>Whole shoot</span></button>`}<button id="note">${icon('note')}<span>Note</span></button><button id="label">${icon('tag')}<span>Label</span></button><button id="mkpost" ${App.saves() ? '' : 'disabled'}>${icon('post')}<span>Make a post</span></button><button id="send" disabled>${icon('share')}<span>Save or share</span></button></div></div>`;
+    $('.two').style.gridTemplateColumns = `repeat(${$('.two').children.length}, minmax(0, 1fr))`; $('#note').onclick = $('#notes').onclick = () => { const p = cur(); if (p) Notes.open(p.rel, notes); }; $('#mkpost').onclick = () => { const p = cur(); if (p) Make.start({ rels: [p.rel] }); }; Notes.load().then(notes); $('#label').onclick = $('#tags').onclick = label;
     $('#back').onclick = UI.back; V.Z = UI.zoom($('#stage'), { swipe: d => { const k = V.k + d; if (k >= 0 && k < V.S.list.length) { V.k = V.S.at = k; paint(); } } });
     $('#stars').onclick = e => { const b = e.target.closest('button'); if (b) give(+b.dataset.s); }; $('#send').onclick = send; if ($('#whole')) $('#whole').onclick = () => shoot(V.S.list[V.k]); paint();
   }
   const cur = () => V && Rate.photo((V.S.list[V.k] || {}).rel);
   function notes() { const e = $('#notes'), p = cur(), l = e && p ? Notes.of(p.rel) : [], x = l[l.length - 1]; if (!e) return; e.hidden = !x; e.innerHTML = x ? `<span>“${esc(x.text)}”</span><small>${esc(x.who === App.me() ? 'You' : App.nameOf(x.who))}${l.length > 1 ? `, and ${l.length - 1} more` : ''}</small>` : ''; }
+  // ---------- labels ----------
+  const dot = (e, d) => { e.style.background = d.color || 'var(--muted)'; };
+  function tags() { const e = $('#tags'), p = cur(), l = e && p ? defs().filter(d => marks()(p.rel, d.id)) : []; if (!e) return; e.hidden = !l.length; e.innerHTML = l.map(d => `<span><i></i>${esc(d.name)}</span>`).join(''); e.querySelectorAll('i').forEach((i, k) => dot(i, l[k])); }
+  // On or off with a tap, saved in your own list like on the Mac. The folder is made with the very first label.
+  function label() {
+    const p = cur(); if (!p) return; const list = defs(), s = UI.open(`<h2>Good for what?</h2><div class="labs">${list.map((d, k) => `<button data-l="${k}" ${App.saves() ? '' : 'disabled'}><i></i><span class="grow">${esc(d.name)}</span>${icon('check')}</button>`).join('')}</div><p class="soft">${App.saves() ? `${esc(App.nameOf(App.them()))} sees them too, and you can search for them. New labels are made on the Mac.` : 'Saving is off on this phone.'}</p>`), set = () => s.querySelectorAll('[data-l]').forEach((b, k) => { b.setAttribute('aria-pressed', marks()(p.rel, list[k].id)); dot($('i', b), list[k]); });
+    set(); s.querySelectorAll('[data-l]').forEach((b, k) => { b.onclick = async () => {
+      if (!made[0]) { b.disabled = true; try { await folder(); } catch (e) { toast(e.message); b.disabled = false; return; } b.disabled = false; }
+      Drive.change('label:' + App.me(), { op: 'label', who: App.me(), rels: [p.rel], id: list[k].id, on: !marks()(p.rel, list[k].id) }, 1500); if (navigator.vibrate) navigator.vibrate(6); set(); tags();
+    }; });
+  }
+  async function folder() {
+    const sel = App.dirs().sel, l = await Drive.child(sel, '_labels') || await Drive.folder(sel, '_labels'), ks = ['labels', ...App.people().map(p => p.id)]; ks.forEach(k => Drive.addList('label:' + k, l.id, k + '.json'));
+    await Promise.all(ks.map(k => Drive.load('label:' + k))); if (D) D.labelDefs = Lists.labelDefs(Drive.value('label:labels')); made = [true];
+  }
   function paint() {
     const x = V.S.list[V.k], p = cur(), s = shootOf(x), stage = $('#stage'), my = ++turnNo; if (!stage) return;
-    $('#whose').textContent = s.client || s.type; $('#where').textContent = [s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '); $('#nof').textContent = `${whole(V.k + 1)} of ${whole(V.S.list.length)}`; stars(); notes();
+    $('#whose').textContent = s.client || s.type; $('#where').textContent = [s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '); $('#nof').textContent = `${whole(V.k + 1)} of ${whole(V.S.list.length)}`; stars(); notes(); tags();
     stage.innerHTML = '<div class="spin"></div>'; V.Z.reset(); $('#send').disabled = true;
     if (!p) { stage.innerHTML = '<p class="soft">This photo can’t be used anymore.</p>'; return; }
     const put = (u, sharp) => { if (my !== turnNo || !stage.isConnected) return; let i = $('img', stage); if (i && i.dataset.sharp && !sharp) return; if (!i) { stage.innerHTML = ''; i = new Image(); i.referrerPolicy = 'no-referrer'; i.draggable = false; i.alt = $('#where').textContent; stage.append(i); } if (sharp) { i.dataset.sharp = 1; $('#send').disabled = false; } i.src = u; };
@@ -194,6 +225,6 @@
   }
 
   // The lists may have changed since: what you're looking at stays, the next search uses the new ones.
-  function again() { if (!D && !(UI.top() && UI.top().name === 'find')) return; load().then(() => { const t = UI.top(); if (t && t.name === 'find' && D && document.activeElement !== $('#q')) { const y = scrollY; draw(); scrollTo(0, y); } else if (t && t.name === 'photo' && V) stars(); }); }
-  window.Find = { open, pick, shoot, nice, data: () => D, why: () => why, again, run, load, ready: () => !!D, reset: () => { D = null; made = []; why = ''; colors = null; M = V = P = null; ideas = {}; Drive.store.set(LAST, null); } };
+  function again() { if (!D && !(UI.top() && UI.top().name === 'find')) return; load().then(() => { const t = UI.top(); if (t && t.name === 'find' && D && document.activeElement !== $('#q')) { const y = scrollY; draw(); scrollTo(0, y); } else if (t && t.name === 'photo' && V) { stars(); tags(); } }); }
+  window.Find = { open, pick, shoot, nice, data: () => D, why: () => why, again, run, load, ready: () => !!D, reset: () => { D = null; made = []; was = { t: null, by: null }; why = ''; colors = null; M = V = P = null; ideas = {}; Drive.store.set(LAST, null); } };
 })();

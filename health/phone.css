@@ -10,3 +10,14 @@ body { padding: 4px 12px 40px; -webkit-tap-highlight-color: transparent; -webkit
 .hub-rate { gap: 9px; } .hub-rate-btn { width: 44px; height: 44px; }
 .hub-small, .hub-m-how, .hub-unchecked, .hub-word { font-size: 13px; }
 .hub-link { display: inline-block; padding: 11px 0; }
+/* The top of the card in as little room as it needs, so the garden is on the first screen. The screen says its name already. */
+#overview { padding: 16px 18px 20px; } #overview .hub-title { display: none; }
+#overview .hub-head { gap: 6px; } #overview .hub-head-score { gap: 12px; } .hub-total { display: flex; align-items: baseline; }
+.hub-total > div { display: flex; align-items: baseline; gap: 8px; } .hub-total .could, #overview.peek .hub-total .now { display: none; } #overview.peek .hub-total .could { display: flex; }
+.hub-total b { font-size: 58px; } #overview .hub-ahead-main { font-size: 15px; line-height: 1.45; }
+#overview .hub-garden { margin: 2px -15px 0; } #overview .hub-head-do { flex-wrap: nowrap; gap: 8px; margin-top: 8px; } #overview .hub-head-do button { padding: 0 12px; font-size: 14px; white-space: nowrap; }
+#overview .hub-head-do .hub-quiet { flex: none; width: 44px; padding: 0; font-size: 0; } .hub-head-do .hub-quiet::before { content: '?'; font-size: 17px; }
+.hub-steps { margin-top: 24px; } .hub-steps-list { gap: 10px; } .hub-step { padding: 14px 16px; }
+/* On its side the score sits next to the words: the pill goes right under it. On the narrowest phones the names under the garden get a bit smaller. */
+@media (min-width: 640px) { #overview .hub-head-score { align-items: flex-start; } #overview .hub-head-score > * { margin-left: 0; margin-right: 0; } }
+@media (max-width: 350px) { body { padding: 4px 4px 40px; } .hub-bed.deep .hub-bed-note { font-size: 11px; } .hub-bed.deep .hub-bed-part { font-size: 11px; } }

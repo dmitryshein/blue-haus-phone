@@ -307,22 +307,27 @@ function makeGarden(onLost) {
     },
   };
 
-  // Plants stand in two rows, one step apart, so every plant has its own place above its name.
+  // Plants stand in two rows, one step apart, so every plant has its own place above its name. In a deep garden
+  // (plants.deep, for a phone) the first half stands behind the second half, on the same lawn: { n: how many across }.
   const STEP = .60, BACK = { sunflower: 1, rose: 1, dahlia: 1, poppy: 1, hydrangea: 1 }, COLOR = { peony: '#f2856b', sunflower: '#ffc928', tulip: '#d583b4', rose: '#d9405f', daisy: '#ffe07a', dahlia: '#ee86b6', lavender: '#a894de', poppy: '#f0553c', fern: '#8fb566', hydrangea: '#86a4e6' };
+  const bedOf = (plants) => (plants.deep ? { n: Math.ceil(plants.length / 2), deep: true, z: -.30, r: 1.30, up: .30 } : { n: plants.length, deep: false, z: -.04, r: .88, up: .17 });
   function build(plants) {
-    const out = { big: [], tiny: [], bigX: [], tinyX: [], shoots: [{ plant: -1 }] }, n = plants.length;
-    plants.forEach((q, i) => { const x = (i - (n - 1) / 2) * STEP + (n < 2 ? 0 : (i === 0 ? .10 : i === n - 1 ? -.05 : 0) * growth(q.score)), z = BACK[q.species] ? -.55 : .22; (SPECIES[q.species] || SPECIES.daisy)(plot(out, i, x, z, q.species), growth(q.score)); });
+    const out = { big: [], tiny: [], bigX: [], tinyX: [], shoots: [{ plant: -1 }] }, bed = bedOf(plants), n = bed.n;
+    plants.forEach((q, i) => { if (bed.deep) { const back = i < n, m = back ? n : plants.length - n; (SPECIES[q.species] || SPECIES.daisy)(plot(out, i, ((back ? i : i - n) - (m - 1) / 2) * STEP + (back ? -.12 : .12), back ? -.98 : .46, q.species), growth(q.score)); return; }
+      const x = (i - (n - 1) / 2) * STEP + (n < 2 ? 0 : (i === 0 ? .10 : i === n - 1 ? -.05 : 0) * growth(q.score)), z = BACK[q.species] ? -.55 : .22; (SPECIES[q.species] || SPECIES.daisy)(plot(out, i, x, z, q.species), growth(q.score)); });
     const half = n * STEP / 2 + .5;
-    out.big.push(0, 0, 0, 6, 0, 0, half - .30, .84, 0, 0, 0, 1, 0, 0, -.04, 0, 0, 0, 0, 1, ...hex('#55713f'), 0, ...hex('#6f8c4e'), 0, 0, 0, 0, 0, 0, 0, 0, 0); out.bigX.push(0, 0, 0);
+    out.big.push(0, 0, 0, 6, 0, 0, half - .30, bed.r - .04, 0, 0, 0, 1, 0, 0, bed.z, 0, 0, 0, 0, 1, ...hex('#55713f'), 0, ...hex('#6f8c4e'), 0, 0, 0, 0, 0, 0, 0, 0, 0); out.bigX.push(0, 0, 0);
     ['big', 'tiny', 'bigX', 'tinyX'].forEach((k) => { out[k] = new Float32Array(out[k]); }); out.half = half; out.feel = null; return out;
   }
+  // How much height these plants need, so a small screen has no empty sky above them.
+  const room = (plants) => { const { up } = bedOf(plants), p = build(plants); return Math.max(1.7, ...p.shoots.slice(1).map((s) => s.top[1] + .40 + Math.max(0, -s.foot[2]) * up)) + .34; };
   const kept = new WeakMap(); let last = null;
   // Where things are on screen: used for clicks and for lining up the names.
-  function camera(w, h, n) {
-    const f = 15 * D, asp = w / h, half = n * STEP / 2 + .30, dist = half / (Math.tan(f / 2) * asp), tall = 2 * half / asp, aim = [0, tall * .5 - .26, 0], eye = [0, aim[1] + dist * .17, dist];
+  function camera(w, h, { n, up }) {
+    const f = 15 * D, asp = w / h, half = n * STEP / 2 + .30, dist = half / (Math.tan(f / 2) * asp), tall = 2 * half / asp, aim = [0, tall * .5 - .26, 0], eye = [0, aim[1] + dist * up, dist];
     return { view: mul(lens(f, asp, Math.max(.5, dist - 4), dist + 5), look(eye, aim)), eye, half, tall, aim };
   }
-  const partsFor = (target, plants) => { const key = plants.map((p) => p.species + p.score.toFixed(2)).join(); let parts = kept.get(target); if (!parts || parts.key !== key) { parts = build(plants); parts.key = key; kept.set(target, parts); } return parts; };
+  const partsFor = (target, plants) => { const key = (plants.deep ? 'deep' : '') + plants.map((p) => p.species + p.score.toFixed(2)).join(); let parts = kept.get(target); if (!parts || parts.key !== key) { parts = build(plants); parts.key = key; kept.set(target, parts); } return parts; };
   const sunFor = (half) => { const to = unit([-.55, 1, .75]); return [mul(box(half + .9, 2.0, .5, 12), look(add([0, .95, 0], to, 6), [0, .95, 0])), to]; };
   // The lawn: thousands of single blades, growing in tufts. Taller and denser in the middle, thinning out toward the edge.
   const GV = HEAD + `
@@ -359,13 +364,13 @@ function makeGarden(onLost) {
   if (!gl.getProgramParameter(lawnProg, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(lawnProg));
   const on = {}; ['view', 'sun', 'eye', 'brush', 'time', 'shade', 'toSun', 'night'].forEach((k) => { on[k] = gl.getUniformLocation(lawnProg, k); });
   const lawns = {}, wave = (x, y, k) => { const i = Math.floor(x), j = Math.floor(y), f = ease(0, 1, x - i), g = ease(0, 1, y - j), v = (a, b) => rnd(a * 13.1 + b * 7.7, k); return mix(mix(v(i, j), v(i + 1, j), f), mix(v(i, j + 1), v(i + 1, j + 1), f), g); };
-  function lawnFor(n) {
-    if (lawns[n]) return lawns[n];
-    const half = n * STEP / 2 + .22, out = [], tufts = Math.round(half * 2 * 620);
+  function lawnFor({ n, deep, z: mid, r: deepness }) {
+    const id = n + (deep ? 'd' : ''); if (lawns[id]) return lawns[id];
+    const half = n * STEP / 2 + .22, out = [], tufts = Math.round(half * 2 * 620 * deepness / .88);
     for (let i = 0; i < tufts; i++) {
       // Spread evenly, then nudged, so there are no bald spots and no rows.
-      const u = (i * .7548776662 + .5) % 1, w = (i * .5698402909 + .5) % 1, x = (u * 2 - 1) * (half - .02) + (rnd(i, 41) - .5) * .05, z = mix(-.92, .84, w) + (rnd(i, 42) - .5) * .05;
-      const ex = Math.abs(x) / (half - .01), ez = Math.abs((z + .04) / .88), edge = Math.pow(Math.pow(ex, 5) + Math.pow(ez, 2.6), .36) + (wave(x * 2.3 + 40, z * 3 + 9, 5) - .5) * .20, full = 1 - ease(.74, 1.02, edge); if (full < .06 || rnd(i, 43) > .30 + full * 2.2) continue;
+      const u = (i * .7548776662 + .5) % 1, w = (i * .5698402909 + .5) % 1, x = (u * 2 - 1) * (half - .02) + (rnd(i, 41) - .5) * .05, z = mix(mid - deepness, mid + deepness, w) + (rnd(i, 42) - .5) * .05;
+      const ex = Math.abs(x) / (half - .01), ez = Math.abs((z - mid) / deepness), edge = Math.pow(Math.pow(ex, 5) + Math.pow(ez, 2.6), .36) + (wave(x * 2.3 + 40, z * 3 + 9, 5) - .5) * .20, full = 1 - ease(.74, 1.02, edge); if (full < .06 || rnd(i, 43) > .30 + full * 2.2) continue;
       // Shorter toward the front and close around each plant, so small plants still show.
       const slot = Math.abs((((x / STEP + (n - 1) / 2) % 1) + 1.5) % 1 - .5), trim = mix(1, .72, ease(-.30, .20, z)) * mix(.80, 1, ease(.08, .34, slot + Math.abs(z - .25) * .6));
       const lush = wave(x * 1.7 + 20, z * 2.6 + 7, 6), hue = wave(x * 1.1 + 3, z * 1.9 + 31, 7), sweep = wave(x * .8 + 11, z * 1.3 + 17, 8) * 6.2832 * 1.4, many = 2 + Math.round(4.2 * Math.pow(rnd(i, 44), 1.6) * (.3 + full));
@@ -379,10 +384,10 @@ function makeGarden(onLost) {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
     [[1, 4, 0], [2, 4, 16], [3, 2, 32]].forEach(([a, c, o]) => { gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, c, gl.FLOAT, false, 40, o); gl.vertexAttribDivisor(a, 1); }); gl.bindVertexArray(null);
-    return (lawns[n] = { vao, count: idx.length, blades: out.length / 10 });
+    return (lawns[id] = { vao, count: idx.length, blades: out.length / 10 });
   }
-  function mow(n, cam, half, opt) {
-    const l = lawnFor(n), [sun, toSun] = sunFor(half), b = opt.brush || [0, 0, 0]; gl.useProgram(lawnProg); gl.uniformMatrix4fv(on.view, false, cam.view); gl.uniformMatrix4fv(on.sun, false, sun); gl.uniform3fv(on.eye, cam.eye); gl.uniform3fv(on.toSun, toSun); gl.uniform3fv(on.brush, b);
+  function mow(bed, cam, half, opt) {
+    const l = lawnFor(bed), [sun, toSun] = sunFor(half), b = opt.brush || [0, 0, 0]; gl.useProgram(lawnProg); gl.uniformMatrix4fv(on.view, false, cam.view); gl.uniformMatrix4fv(on.sun, false, sun); gl.uniform3fv(on.eye, cam.eye); gl.uniform3fv(on.toSun, toSun); gl.uniform3fv(on.brush, b);
     gl.uniform1f(on.time, opt.calm ? 0 : opt.time || 0); gl.uniform1f(on.night, opt.night ? 1 : 0); gl.uniform1i(on.shade, 0); gl.bindVertexArray(l.vao); gl.drawElementsInstanced(gl.TRIANGLES, l.count, gl.UNSIGNED_SHORT, 0, l.blades); gl.bindVertexArray(null); gl.useProgram(prog);
   }
   // Loads one garden and the way it is leaning right now.
@@ -406,32 +411,32 @@ function makeGarden(onLost) {
   }
   const pieces = (parts, blend) => { [1, 0].forEach((i) => { const d = i ? parts.tiny : parts.big; gl.uniform1f(at.first, i ? parts.big.length / SIZE + 1 : 1); gl.bindVertexArray(GRIDS[i].vao); if (!i && blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); } gl.drawElementsInstanced(gl.TRIANGLES, GRIDS[i].count, gl.UNSIGNED_SHORT, 0, d.length / SIZE); gl.disable(gl.BLEND); }); };
   function draw(target, plants, opt = {}) {
-    const w = target.width, h = target.height, n = plants.length; if (!w || !h || !n) return;
+    const w = target.width, h = target.height, bed = bedOf(plants); if (!w || !h || !plants.length) return;
     if (surface.width < w || surface.height < h) { surface.width = Math.max(surface.width, w); surface.height = Math.max(surface.height, h); }
-    const parts = partsFor(target, plants), cam = camera(w, h, n); if (opt.body) opt.body.wear(parts); load(target, parts, cam, w, h, opt);
+    const parts = partsFor(target, plants), cam = camera(w, h, bed); if (opt.body) opt.body.wear(parts); load(target, parts, cam, w, h, opt);
     gl.bindTexture(gl.TEXTURE_2D, null); if (opt.shadow !== false || last !== target) { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, SH, SH); gl.clear(gl.DEPTH_BUFFER_BIT); gl.uniform1i(at.dark, 1); pieces(parts, true); last = target; }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, map); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.uniform1i(at.dark, 0); pieces(parts, true); mow(n, cam, cam.half, opt);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, map); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.uniform1i(at.dark, 0); pieces(parts, true); mow(bed, cam, cam.half, opt);
     const pen = target.getContext('2d'); pen.clearRect(0, 0, w, h); pen.drawImage(surface, 0, surface.height - h, w, h, 0, 0, w, h);
   }
   // What is under this point of the picture? The piece, the stem it belongs to, and the exact place that was touched.
   function pick(target, plants, fx, fy, opt = {}) {
-    const w = target.width, h = target.height, n = plants.length; if (!w || !h || !n) return null;
-    const parts = partsFor(target, plants), cam = camera(w, h, n), half = NEAR >> 1; load(target, parts, cam, w, h, opt);
+    const w = target.width, h = target.height, bed = bedOf(plants); if (!w || !h || !plants.length) return null;
+    const parts = partsFor(target, plants), cam = camera(w, h, bed), half = NEAR >> 1; load(target, parts, cam, w, h, opt);
     gl.bindTexture(gl.TEXTURE_2D, null); gl.bindFramebuffer(gl.FRAMEBUFFER, spot); gl.viewport(half - Math.round(fx * w), half - Math.round((1 - fy) * h), w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.uniform1i(at.ask, 1); pieces(parts, false); gl.uniform1i(at.ask, 0);
     const px = new Uint8Array(NEAR * NEAR * 4); gl.readPixels(0, 0, NEAR, NEAR, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     let best = null, near = 1e9; const N = parts.big.length / SIZE;
     for (let y = 0; y < NEAR; y++) for (let x = 0; x < NEAR; x++) { const k = (y * NEAR + x) * 4, id = px[k] * 256 + px[k + 1] - 1, d = (x - half) ** 2 + (y - half) ** 2; if (id < 0 || d >= near) continue; const tiny = id >= N, i = tiny ? id - N : id, sh = (tiny ? parts.tiny : parts.big)[i * SIZE + 15]; if (sh < .5) continue; near = d; best = { tiny, i, shoot: Math.round(sh), z: (px[k + 2] * 256 + px[k + 3]) / 65535 * 4 - 2 }; }
-    if (best) best.at = through(fx, fy, w / h, n, best.z);
+    if (best) best.at = through(fx, fy, w / h, bed, best.z);
     return best;
   }
   const rotv = (w, p) => { const a = Math.hypot(...w); if (a < 1e-6) return p; const k = w.map((v) => v / a), c = Math.cos(a), s = Math.sin(a), x = cross(k, p), d = dot(k, p) * (1 - c); return p.map((v, i) => v * c + x[i] * s + k[i] * d); };
   // The place at depth z that sits under a point of the picture.
-  function through(fx, fy, asp, n, z) {
-    const c = camera(asp * 100, 100, n), zz = unit(sub(c.eye, c.aim)), xx = unit(cross([0, 1, 0], zz)), yy = cross(zz, xx), k = Math.tan(7.5 * D), dir = add(add(zz.map((v) => -v), xx, (fx * 2 - 1) * k * asp), yy, (1 - fy * 2) * k);
+  function through(fx, fy, asp, bed, z) {
+    const c = camera(asp * 100, 100, bed), zz = unit(sub(c.eye, c.aim)), xx = unit(cross([0, 1, 0], zz)), yy = cross(zz, xx), k = Math.tan(7.5 * D), dir = add(add(zz.map((v) => -v), xx, (fx * 2 - 1) * k * asp), yy, (1 - fy * 2) * k);
     return add(c.eye, dir, (z - c.eye[2]) / dir[2]);
   }
   // A point on the picture (0 to 1 across and down) as a place in the garden.
-  const place = (fx, fy, asp, n) => { const c = camera(asp * 100, 100, n); return [(fx - .5) * 2 * c.half, c.aim[1] + (.5 - fy) * c.tall]; };
+  const place = (fx, fy, asp, plants) => { const c = camera(asp * 100, 100, bedOf(plants)); return [(fx - .5) * 2 * c.half, c.aim[1] + (.5 - fy) * c.tall]; };
 
   // How each kind of plant feels: how easily it bends, how fast it swings, how quickly it settles, how soft its petals are.
   const FEEL = { peony: [.95, 6.4, .15, 1], sunflower: [.85, 5.4, .13, .75], tulip: [1.2, 8.2, .17, .7], rose: [.8, 7.2, .16, .85], daisy: [1.35, 10, .13, 1], dahlia: [.8, 6.4, .15, .9], lavender: [1.6, 9.2, .11, .5], poppy: [1.15, 7.4, .13, .72], fern: [1.6, 6, .16, .7], hydrangea: [.9, 5.6, .16, .7] };
@@ -545,7 +550,7 @@ function makeGarden(onLost) {
   function live(canvas, opt = {}) {
     let plants = [], now = [], raf = 0, before = 0, seen = true, count = 0, scale = 1, slow = 0, off = false, grab = null, was = null; const feelIt = body();
     const still = !!opt.still, size = () => { const d = Math.min(window.devicePixelRatio || 1, 2) * scale, w = Math.max(32, Math.round(canvas.clientWidth * d)), h = Math.max(32, Math.round(canvas.clientHeight * d)); if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; return true; } return false; };
-    const today = () => plants.map((p, i) => ({ species: p.species, score: now[i] })), look = (t) => ({ time: t, calm: still, night: opt.night && opt.night(), body: feelIt, brush: lawn });
+    const today = () => Object.assign(plants.map((p, i) => ({ species: p.species, score: now[i] })), { deep: plants.deep }), look = (t) => ({ time: t, calm: still, night: opt.night && opt.night(), body: feelIt, brush: lawn });
     const paint = (t) => { size(); if (canvas.clientWidth < 10) return; draw(canvas, today(), { ...look(t), shadow: count++ % 2 === 0 }); };
     function step(ms) {
       raf = 0; if (off) return;
@@ -565,13 +570,13 @@ function makeGarden(onLost) {
     };
     const down = (e) => {
       if (still || !plants.length || e.button > 0) return; const [fx, fy, asp] = where(e), ray = rays(fx, fy, asp), hit = pick(canvas, today(), fx, fy, look(before / 1000)) || feelIt.under(ray, .035); if (!hit) return;
-      const v = was ? [Math.max(-1, Math.min(1, was.vx * 14)), 0] : [0, 0]; feelIt.press(hit, v); grab = { id: e.pointerId, z: hit.at[2], at: hit.at, asp };
+      const v = was ? [Math.max(-1, Math.min(1, was.vx * 14)), 0] : [0, 0]; feelIt.press(hit, v); if (opt.touched) opt.touched(partsFor(canvas, today()).shoots[hit.shoot].plant); grab = { id: e.pointerId, z: hit.at[2], at: hit.at, asp };
       if (e.pointerType === 'mouse') { try { canvas.setPointerCapture(e.pointerId); } catch (x) { /* fine without it */ } } hand('grabbing'); go();
     };
-    const rays = (fx, fy, asp) => { const a = through(fx, fy, asp, plants.length, 0), b = through(fx, fy, asp, plants.length, 1); return (z) => [a[0] + (b[0] - a[0]) * z, a[1] + (b[1] - a[1]) * z, z]; };
+    const rays = (fx, fy, asp) => { const a = through(fx, fy, asp, bedOf(plants), 0), b = through(fx, fy, asp, bedOf(plants), 1); return (z) => [a[0] + (b[0] - a[0]) * z, a[1] + (b[1] - a[1]) * z, z]; };
     let shown = ''; const hand = (c) => { if (c !== shown) { shown = c; canvas.style.cursor = c; } };
     const move = (e) => {
-      if (still || !plants.length) return; const [fx, fy, asp] = where(e), p = through(fx, fy, asp, plants.length, grab ? grab.z : 0);
+      if (still || !plants.length) return; const [fx, fy, asp] = where(e), p = through(fx, fy, asp, bedOf(plants), grab ? grab.z : 0);
       if (grab && e.pointerId === grab.id) { feelIt.drag(p[0] - grab.at[0], p[1] - grab.at[1]); go(); return; }
       if (e.pointerType !== 'mouse') return; const d = was && e.timeStamp - was.t < 120 ? [p[0] - was.p[0], p[1] - was.p[1]] : [0, 0]; was = { p, t: e.timeStamp, vx: d[0] };
       mouse = [fx, fy, asp]; feelIt.brush(rays(fx, fy, asp), d); point(); go();
@@ -586,5 +591,5 @@ function makeGarden(onLost) {
       stop() { off = true; if (raf) cancelAnimationFrame(raf); if (eye) eye.disconnect(); if (room) room.disconnect(); Object.keys(ears).forEach((k) => canvas.removeEventListener(k, ears[k])); },
     };
   }
-  return { draw, live, body, pick, through, growth, place, SPECIES, STEP, COLOR };
+  return { draw, live, body, pick, through, growth, place, SPECIES, STEP, COLOR, BACK, room };
 }

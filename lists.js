@@ -28,25 +28,31 @@
   const USED_HEAD = 'date,where,piece,files,folder,by\n', usedLine = row => row.map(s => `"${String(s == null ? '' : s).replace(/"/g, '""')}"`).join(',');
   const HEALTH = ['areas', 'metrics', 'readings', 'listings', 'listing_updates', 'actions_done'], healthOk = (list, id, v) => HEALTH.includes(list) && typeof id === 'string' && !!id && !Object.hasOwn(Object.prototype, id) && rec(v);
   const OPS = {
-    // stars for photos: 1 to 5, or 0 for none
-    rate(r, { who, keys, stars, at }) {
-      r.who = who; r.photos = obj(r.photos); r.shoots = obj(r.shoots); let hit = false;
+    // stars for photos or whole shoots: 1 to 5, or 0 for none
+    rate(r, { who, kind, keys, stars, at }) {
+      r.who = who; r.photos = obj(r.photos); r.shoots = obj(r.shoots); const l = kind === 'shoot' ? r.shoots : r.photos; let hit = false;
       for (const k of keys) {
         const v = stars > 0 ? Math.min(5, Math.round(stars)) : undefined;
-        if (r.photos[k] === v) continue;
-        hit = true; if (v) r.photos[k] = v; else delete r.photos[k];
+        if (l[k] === v) continue;
+        hit = true; if (v) l[k] = v; else delete l[k];
       }
       if (hit) r.updated = at;
       return hit;
     },
-    // your own "Don't use" vote on a photo. It only counts once both have one.
-    vote(r, { who, key, on, meta, at }) {
+    // your own "Don't use" vote on a photo or a whole shoot. It only counts once both have one.
+    vote(r, { who, kind, key, on, meta, at }) {
       r.who = who; r.photos = obj(r.photos); r.shoots = obj(r.shoots); r.dontuse = { photos: obj(obj(r.dontuse).photos), shoots: obj(obj(r.dontuse).shoots) };
-      const b = r.dontuse.photos;
+      const b = kind === 'shoot' ? r.dontuse.shoots : r.dontuse.photos;
       if (on ? b[key] : !b[key]) return false;
       if (on) b[key] = { at, reason: '', ...obj(meta) }; else delete b[key];
       r.updated = at;
       return true;
+    },
+    // A label on or off a photo, in your own file. The newest change wins, whoever made it.
+    label(a, { who, rels, id, on, at }) {
+      a.who = who; a.assign = obj(a.assign); let hit = false;
+      for (const r of rels) { const had = obj(a.assign[r])[id]; if (had && had[1] >= at) continue; a.assign[r] = { ...obj(a.assign[r]), [id]: [!!on, at] }; hit = true; }
+      return hit;
     },
     // Good or Needs changes on one finished photo
     mark(o, { folder, key, v }) {
@@ -90,6 +96,12 @@
       if (k < 0) { if (was) return false; l.push(v); return true; }
       if (!was) return false;
       const next = merge(was, l[k], v); if (alike(next, l[k])) return false; l[k] = next; return true;
+    },
+    // Another order for planned posts. The days stay where they are, the posts move between them (planner.js, setOrder).
+    order(plan, { ids }) {
+      const l = Array.isArray(plan.posts) ? plan.posts : [], by = new Map(l.filter(x => ids.includes(x.id)).map(x => [x.id, x])), slots = byDate([...by.values()]).map(x => [x.date || null, x.time || null]);
+      const next = ids.filter(id => by.has(id)).map((id, k) => { const x = by.get(id), [date, time] = slots[k]; return (x.date || null) === date && (x.time || null) === time ? x : { ...x, date, time }; }), out = l.map(x => (by.has(x.id) ? next.shift() : x));
+      if (out.every((x, k) => x === l[k])) return false; plan.posts = out; return true;
     },
     gone(plan, { id }) { const l = Array.isArray(plan.posts) ? plan.posts : []; if (!l.some(x => x.id === id)) return false; plan.posts = l.filter(x => x.id !== id); return true; },
     used(o, { row }) { let t = o.t || USED_HEAD; if (!t.endsWith('\n')) t += '\n'; const l = usedLine(row) + '\n'; if (o.t && t.includes('\n' + l)) return false; o.t = t.includes('\n' + l) ? t : t + l; return true; },
@@ -242,8 +254,8 @@
     return { warm: c.w > .07, cool: c.w < -.02, bright: c.l > .6, moody: c.l < .34, vibrant: c.s > .42, muted: c.s < .24 && c.l > .35, bw: c.s < .06 }[v] ? 1 : 0;
   }
   // The shared labels, and which photo has which: the newest change wins, whoever made it (src/main/main.js).
-  const STARTER = [['instagram', 'Good for Instagram'], ['blog', 'Good for Blog'], ['hero', 'Homepage Hero']];
-  const labelDefs = d => (d && d.labels ? d.labels.filter(l => !l.deleted) : STARTER.map(([id, name]) => ({ id, name })));
+  const STARTER = [['instagram', 'Good for Instagram', '#c13584'], ['blog', 'Good for Blog', '#2a9d8f'], ['hero', 'Homepage Hero', '#d4a017']];
+  const labelDefs = d => (d && d.labels ? d.labels.filter(l => !l.deleted) : STARTER.map(([id, name, color]) => ({ id, name, color })));
   function labelsOn(own) { const on = {}; for (const o of own) for (const [rel, by] of Object.entries(obj(o && o.assign))) for (const [id, [v, at]] of Object.entries(by)) { const e = on[rel] = on[rel] || {}; if (!e[id] || at > e[id][1]) e[id] = [v, at]; } return (rel, id) => !!(on[rel] && on[rel][id] && on[rel][id][0]); }
 
   // ---------- posts: where one goes, and whose turn it is (src/renderer/posts.js) ----------

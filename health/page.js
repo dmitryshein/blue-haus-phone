@@ -69,32 +69,36 @@
   const ahead = () => { const to = peeking(); return new Map(to === 'all' ? first('couldParts').map((r) => [r.area, { score: r.could, source: 'couldParts', field: 'could', where: 'area=' + encodeURIComponent(r.area) }]) : to ? first('couldSteps').filter((r) => r.id === to).map((r) => [r.area, { score: r.part, source: 'couldSteps', field: 'part', where: 'id=' + encodeURIComponent(r.id) }]) : []); };
   function grow() {
     if (!beds) return; const could = ahead();
-    beds.list.forEach((b) => b.view && b.view.set(b.parts.map((a) => ({ species: a.plant, score: few(a) ? 0 : could.has(a.area) ? could.get(a.area).score ?? a.score : a.score }))));
+    beds.list.forEach((b) => b.view && b.view.set(Object.assign(b.parts.map((a) => ({ species: a.plant, score: few(a) ? 0 : could.has(a.area) ? could.get(a.area).score ?? a.score : a.score })), { deep: b.deep })));
   }
   const labels = () => { if (beds) dash.draw('garden'); };
   dash.draw('garden', (el) => {
     const rows = areaRows(); if (!rows) { if (!beds) el.textContent = '—'; return; }
     const used = new Set(rows.map((a) => PLANTS[a.area]).filter(Boolean)), spare = Object.values(PLANTS).filter((p) => !used.has(p)); let extra = 0;
-    const parts = layout().flatMap((g) => g.list).map((a) => ({ ...a, plant: PLANTS[a.area] || spare[extra++] || Object.values(PLANTS)[extra++ % 10] }));
+    let parts = layout().flatMap((g) => g.list).map((a) => ({ ...a, plant: PLANTS[a.area] || spare[extra++] || Object.values(PLANTS)[extra++ % 10] }));
     if (garden === undefined) { try { garden = makeGarden(() => setTimeout(() => { garden = undefined; if (beds) beds.key = ''; dash.draw('garden'); }, 400)); } catch (e) { garden = null; } }
-    const wide = el.clientWidth || 1000, lines = Math.max(1, Math.ceil(parts.length / (wide < 800 ? 5 : 12))), per = Math.ceil(parts.length / lines), key = lines + ':' + parts.map((a) => a.area).join() + (garden ? '' : '-');
+    const wide = el.clientWidth || 1000, narrow = wide < 800, lines = Math.max(1, Math.ceil(parts.length / (narrow ? 10 : 12))), per = Math.ceil(parts.length / lines), deep = narrow && per > 5;
+    // Narrow: one lawn, the tall plants behind the low ones, and the names under it in the same two rows.
+    if (deep && garden) parts = [...parts.filter((a) => garden.BACK[a.plant]), ...parts.filter((a) => !garden.BACK[a.plant])];
+    const key = lines + (deep ? 'deep' : '') + ':' + parts.map((a) => a.area).join() + (garden ? '' : '-');
     const could = ahead(), todo = new Set(first('thisWeek').filter((x) => x.state === 'open').map((x) => x.area));
+    const dotOf = (a) => { const i = make('i'); i.style.background = garden ? garden.COLOR[a.plant] : 'transparent'; return i; };
     const label = (a) => {
       const to = could.get(a.area), up = to && !few(a) && to.score > a.score, step = todo.has(a.area); let n;
       if (up) { n = make('b', '', to.score); n.setAttribute('data-source', to.source); n.setAttribute('data-field', to.field); n.setAttribute('data-where', to.where); }
       else n = !few(a) ? areaCell('score', a, a.score) : make('span', 'hub-bed-score few', a.score == null ? '–' : `${a.checked} of ${a.total}`);
-      return { up: !!up, step, kids: [make('span', 'hub-bed-part', a.name), n, make('span', 'hub-bed-note', few(a) ? (a.score == null ? 'not checked' : 'checked') : step ? 'Next step' : '')] };
+      return { up: !!up, step, kids: [make('span', 'hub-bed-part', a.name), n, dotOf(a), make('span', 'hub-bed-note', few(a) ? (a.score == null ? 'not checked' : 'checked') : step ? 'Next step' : '')] };
     };
     if (!beds || beds.key !== key) {
       if (beds) beds.list.forEach((b) => b.view && b.view.stop());
       beds = { key, list: Array.from({ length: lines }, (_, k) => {
-        const mine = parts.slice(k * per, k * per + per), names = make('div', 'hub-bed-names'), canvas = garden ? make('canvas') : null, box = make('div', lines > 1 ? 'hub-bed two' : 'hub-bed', ...(canvas ? [canvas] : []), names);
-        box.style.setProperty('--n', mine.length); box.style.setProperty('--asp', ((mine.length * .6 + .6) / 2.76).toFixed(3));
+        const mine = parts.slice(k * per, k * per + per), names = make('div', 'hub-bed-names'), canvas = garden ? make('canvas') : null, box = make('div', deep ? 'hub-bed deep' : 'hub-bed', ...(canvas ? [canvas] : []), names);
+        const across = deep ? Math.ceil(mine.length / 2) : mine.length; box.style.setProperty('--n', across); box.style.setProperty('--asp', ((across * .6 + .6) / 2.76).toFixed(3));
         if (canvas) { canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', 'A garden with one plant for each part of the business. Each plant grows with its score.'); }
-        return { box, names, canvas, parts: mine };
+        return { box, names, canvas, parts: mine, deep };
       }) };
       el.replaceChildren(...beds.list.map((b) => b.box));
-      beds.list.forEach((b) => { if (b.canvas) b.view = garden.live(b.canvas, { still: reduce, speed: 2.2 }); });
+      beds.list.forEach((b) => { if (b.canvas) b.view = garden.live(b.canvas, { still: reduce, speed: 2.2, touched: (i) => { const n = b.names.children[i]; if (!n) return; b.names.querySelectorAll('.lit').forEach((x) => x.classList.remove('lit')); n.classList.add('lit'); clearTimeout(b.lit); b.lit = setTimeout(() => { if (!rested) n.classList.remove('lit'); }, 1800); } }); });
     }
     beds.list.forEach((b, k) => {
       b.parts = parts.slice(k * per, k * per + per);
@@ -105,6 +109,8 @@
         const l = label(a); n.classList.toggle('up', l.up); n.classList.toggle('lit', !!rested && could.has(a.area)); n.classList.toggle('step', l.step && !few(a)); n.replaceChildren(...l.kids);
       });
     });
+    // Room for the plants as they are, and as they'd be with this week's steps done, so nothing jumps when you look at that.
+    beds.list.forEach((b) => { if (!b.deep || !b.canvas) return; const most = new Map(first('couldParts').map((r) => [r.area, r.could])), all = Object.assign(b.parts.map((a) => ({ species: a.plant, score: few(a) ? 0 : Math.max(a.score, most.get(a.area) ?? 0) })), { deep: true }), k = JSON.stringify(all); if (k === b.sky) return; b.sky = k; b.box.style.setProperty('--asp', ((Math.ceil(b.parts.length / 2) * .6 + .6) / garden.room(all)).toFixed(3)); });
     grow();
   });
   if ('ResizeObserver' in window) { let was = null; const room = new ResizeObserver((l) => { const now = l[0].contentRect.width < 800; if (l[0].contentRect.width && now !== was) { if (was !== null) dash.draw('garden'); was = now; } }); document.querySelectorAll('[data-draw="garden"]').forEach((e) => room.observe(e)); }

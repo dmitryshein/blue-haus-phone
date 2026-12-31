@@ -33,10 +33,10 @@
   function all() {
     const by = { mine: [], ready: [], theirs: [], draft: [], aside: [] }, here = list().filter(x => side(x) === Side.now()); here.forEach(x => by[state(x)].push(x));
     const part = (k, title) => (by[k].length ? `<section><h2>${title}</h2>${by[k].map(x => row(x, '', esc([brief(x), when(x)].filter(Boolean).join(' · ')))).join('')}</section>` : '');
-    $('#app').innerHTML = `<div class="page"><div class="band keep"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><h1 class="grow">Posts</h1><button class="round" id="calb" aria-label="Calendar">${icon('calendar')}</button>${App.saves() ? `<button class="round" id="newp" aria-label="New post">${icon('plus')}</button>` : ''}</header>${Side.html({ dot: mineOn(Side.other()) })}</div>
+    $('#app').innerHTML = `<div class="page"><div class="band keep"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><h1 class="grow">Posts</h1><button class="round" id="gridb" aria-label="Instagram grid">${icon('grid')}</button><button class="round" id="calb" aria-label="Calendar">${icon('calendar')}</button>${App.saves() ? `<button class="round" id="newp" aria-label="New post">${icon('plus')}</button>` : ''}</header>${Side.html({ dot: mineOn(Side.other()) })}</div>
       ${why ? `<p class="soft">${esc(why)}</p>` : ''}${part('mine', 'Waiting for you')}${part('ready', 'Ready to post')}${part('theirs', `Waiting for ${esc(P())}`)}${known && !here.length ? `<p class="soft">No posts for ${Side.name()} yet. Tap + to make one.</p>` : ''}
-      ${part('draft', 'Drafts, not pitched yet')}${by.aside.length ? `<button class="big alt" id="asides" aria-expanded="${aside}">${aside ? 'Hide' : 'Show'} ${by.aside.length} set aside</button>${aside ? part('aside', 'Set aside') : ''}` : ''}</div>`;
-    Side.wire($('#app'), () => { all(); }); $('#back').onclick = UI.back; $('#calb').onclick = () => Cal.open(); if ($('#newp')) $('#newp').onclick = () => Make.start(); if ($('#asides')) $('#asides').onclick = () => { const y = scrollY; aside = !aside; all(); scrollTo(0, y); }; wire($('#app'));
+      ${part('draft', 'Drafts, not pitched yet')}${by.aside.length ? `<button class="big alt" id="asides" aria-expanded="${aside}">${aside ? 'Hide' : 'Show'} ${by.aside.length} set aside</button>${aside ? part('aside', 'Set aside') : ''}` : ''}<button class="row said" id="bestp">${icon('book')}<span class="grow"><b>Best practices</b><small>Sizes, words and what works, for each place</small></span></button></div>`;
+    Side.wire($('#app'), () => { all(); }); $('#back').onclick = UI.back; $('#calb').onclick = () => Cal.open(); $('#gridb').onclick = () => Grid.open(); $('#bestp').onclick = () => Guide.open(); if ($('#newp')) $('#newp').onclick = () => Make.start(); if ($('#asides')) $('#asides').onclick = () => { const y = scrollY; aside = !aside; all(); scrollTo(0, y); }; wire($('#app'));
   }
 
   // ---------- one post ----------
@@ -127,5 +127,5 @@
 
   // Something new came in: show it where you are.
   function again() { const s = UI.top(), y = scrollY; if (!s) return; if (s.name === 'posts') { all(); scrollTo(0, y); } else if (s.name === 'post' && !busy && !UI.typing()) paint(); }
-  window.Posts = { mineOn, pitched: x => (x.log || []).some(e => /^(pitch|back)$/.test(e.do)), side, clock, small, frames, nth: () => nth(), load, list, state, row, line, label: brief, when, wire, open, page, again, known: () => known, why: () => why, reset: () => { known = false; why = at = shown = ''; } };
+  window.Posts = { mineOn, stateName, pitched: x => (x.log || []).some(e => /^(pitch|back)$/.test(e.do)), side, clock, small, frames, nth: () => nth(), load, list, state, row, line, label: brief, when, wire, open, page, again, known: () => known, why: () => why, reset: () => { known = false; why = at = shown = ''; } };
 })();
