@@ -112,10 +112,14 @@
   function tally(files, marks) { const c = { good: 0, fix: 0, new: 0, '': 0 }; files.forEach(f => { c[state(f, marks, files).s]++; }); return c; }
 
   // ---------- the archive's photos ----------
-  function csv(text) { // rows of fields, with quotes
-    const rows = [[]]; let f = '', on = false;
-    for (let i = 0; i < text.length; i++) { const c = text[i]; if (on) { if (c === '"') { if (text[i + 1] === '"') { f += c; i++; } else on = false; } else f += c; } else if (c === '"') on = true; else if (c === ',') { rows[rows.length - 1].push(f); f = ''; } else if (c === '\n') { rows[rows.length - 1].push(f); f = ''; rows.push([]); } else if (c !== '\r') f += c; }
-    rows[rows.length - 1].push(f); return rows;
+  function csv(text) { // rows of fields, with quotes; built from slices, so 27,000 rows are quick (src/main/archive.js)
+    const rows = [], n = text.length; let i = text.charCodeAt(0) === 0xfeff ? 1 : 0, row = [], f = '', from = i, on = false;
+    for (; i < n; i++) {
+      const c = text.charCodeAt(i);
+      if (on) { if (c === 34) { f += text.slice(from, i); if (text.charCodeAt(i + 1) === 34) { f += '"'; i++; } else on = false; from = i + 1; } } else if (c === 34) { f += text.slice(from, i); on = true; from = i + 1; } else if (c === 44) { row.push(f + text.slice(from, i)); f = ''; from = i + 1; } else if (c === 10 || c === 13) { row.push(f + text.slice(from, i)); f = ''; if (c === 13 && text.charCodeAt(i + 1) === 10) i++; from = i + 1; if (row.length > 1 || row[0] !== '') rows.push(row); row = []; }
+    }
+    const last = f + text.slice(from, n); if (last !== '' || row.length) { row.push(last); rows.push(row); }
+    return rows;
   }
   const pretty = s => (s || '').replace(/-s\b/g, '\u2019s').replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
   const TYPE_FIX = { 'headshots a': 'Headshots', 'headshots (a)': 'Headshots', headshot: 'Headshots', album: 'Headshots' };
@@ -127,8 +131,8 @@
   // Every photo that may be shown, newest shoot first. Client-owned photos (DO NOT POST) never get in, nor
   // anything agreed as Don't use. One marked photo is enough to leave its whole shoot out.
   function photos(text, no, over) {
-    const rows = csv(text), col = n => { const i = rows[0].findIndex(x => x.replace(/^\uFEFF/, '').trim() === n); if (i < 0) throw new Error('The photo list looks different than expected, so no photo is shown.'); return i; };
-    const F = col('folder'), N = col('file'), D = col('do_not_post'), T = col('type'), I = col('shoot_id'), W = col('date'), off = new Set(Object.keys(obj(no.shoots))), offp = obj(no.photos), shoots = new Map(), list = [];
+    const rows = csv(text), col = n => { const i = (rows[0] || []).findIndex(x => x.replace(/^\uFEFF/, '').trim() === n); if (i < 0) throw new Error('The photo list looks different than expected, so no photo is shown.'); return i; };
+    const F = col('folder'), N = col('file'), D = col('do_not_post'), T = col('type'), I = col('shoot_id'), W = col('date'), O = rows[0].indexOf('orientation'), H = rows[0].indexOf('hour'), WI = rows[0].indexOf('width'), HE = rows[0].indexOf('height'), off = new Set(Object.keys(obj(no.shoots))), offp = obj(no.photos), shoots = new Map(), list = [];
     const dir = r => (r[F] || '').replace(/\/+$/, '');
     for (const r of rows) if (/^y/i.test(r[D] || '') || /_DO-NOT-POST$/.test(dir(r))) off.add(dir(r));
     for (const r of rows.slice(1)) {
@@ -140,10 +144,50 @@
         s.when = /^\d{4}-\d\d/.test(date) ? `${seasonOf(date)} ${date.slice(0, 4)}` : ''; shoots.set(folder, s);
       }
       const rel = `${folder}/${r[N]}`;
-      if (!offp[rel]) list.push({ rel, s, i: list.length });
+      if (offp[rel]) continue;
+      const w = parseInt(r[WI], 10) || 0, h = parseInt(r[HE], 10) || 0;
+      list.push({ rel, s, i: list.length, file: r[N], o: r[O] || (w && h ? (h > w * 1.05 ? 'vertical' : w > h * 1.05 ? 'horizontal' : 'square') : ''), hour: r[H] ? parseInt(r[H], 10) : -1 });
     }
     return list.sort((a, b) => b.s.date.localeCompare(a.s.date) || a.i - b.i);
   }
+
+  // ---------- what search looks through (src/main/archive.js, load and applyTypes) ----------
+  // From the photos that may be shown, with what Claude saw in them, the index sheet if it's there, and
+  // the names added in the app.
+  const table = text => { const rows = csv(text || ''), head = (rows[0] || []).map(h => h.trim()); return rows.slice(1).map(r => Object.fromEntries(head.map((h, k) => [h, (r[k] || '').trim()]))); };
+  const letters = s => s.toLowerCase().replace(/[^a-z]/g, '');
+  function look(o, ...names) { for (const n of names) for (const k of Object.keys(o)) if (letters(k) === letters(n) && o[k]) return o[k]; return ''; }
+  const place = s => s.area || (s.location ? s.location.split(',')[0] : '') || s.borough || '';
+  function archive(list, tagText, sheetText, over, names) {
+    const sheet = new Map(), tags = new Map(), at = new Map(), shoots = [], photos = [], DNP = '_DO-NOT-POST';
+    for (const r of table(sheetText)) { const id = look(r, 'Shoot ID'); if (id) sheet.set(id, r); }
+    const rows = csv(tagText || ''), R = (rows[0] || []).indexOf('relpath'), T = (rows[0] || []).indexOf('tags');
+    if (R >= 0 && T >= 0) for (const r of rows.slice(1)) { let p = (r[R] || '').trim().replace(/\\/g, '/').replace(/^\/+/, ''); const m = p.startsWith('Shoots/') ? null : p.match(/^((\d{4})-\d{2}-\d{2}_[^/]+)\/(.+)$/); if (m) p = `Shoots/${m[2]}/${p}`; tags.set(p, r[T] || ''); }
+    for (const p of list.slice().sort((a, b) => a.i - b.i)) {
+      const f = p.s.folder; let k = at.get(f);
+      if (k === undefined) {
+        const r = p.s.ids.map(id => sheet.get(id)).find(Boolean) || {}, type = look(r, 'Type'), named = obj(obj(names)[f] || obj(names)[f + DNP]);
+        if (/DO NOT POST/i.test(look(r, 'Tags'))) k = -1; else {
+          const s = { folder: f, name: f.split('/').pop(), id: p.s.ids.join(', '), date: look(r, 'Date') || p.s.date, type: (obj(over.shoots)[f] || {}).type || type || p.s.type, subtype: look(r, 'Subtype'), client: named.client || look(r, 'Client') || p.s.client, area: look(r, 'Area') || p.s.area, location: look(r, 'Location (as booked)', 'Location'), borough: look(r, 'City / Borough', 'City/Borough', 'City'), state: look(r, 'State'), photographer: look(r, 'Photographer(s)', 'Photographers', 'Photographer'), count: 0 };
+          s.type = TYPE_FIX[s.type.toLowerCase()] || s.type; s.season = look(r, 'Season') || (+s.date.slice(5, 7) ? seasonOf(s.date) : ''); s.year = s.date.slice(0, 4); s.side = sideOf(s.type, over); k = shoots.push(s) - 1;
+        }
+        at.set(f, k);
+      }
+      if (k < 0) continue;
+      shoots[k].count++; photos.push({ rel: p.rel, file: p.file, s: k, shoot: shoots[k], o: p.o, hour: p.hour, tags: (tags.get(p.rel) || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean), hero: false, dnp: false });
+    }
+    return { shoots, photos, at, customTypes: over.types || [] };
+  }
+  // Does a photo have this color or mood? (src/renderer/colors.js)
+  function color(c, kind, v) {
+    if (!c || !c.f) return 0;
+    if (kind === 'family') return (c.f[v] || 0) >= .12 ? c.f[v] : 0;
+    return { warm: c.w > .07, cool: c.w < -.02, bright: c.l > .6, moody: c.l < .34, vibrant: c.s > .42, muted: c.s < .24 && c.l > .35, bw: c.s < .06 }[v] ? 1 : 0;
+  }
+  // The shared labels, and which photo has which: the newest change wins, whoever made it (src/main/main.js).
+  const STARTER = [['instagram', 'Good for Instagram'], ['blog', 'Good for Blog'], ['hero', 'Homepage Hero']];
+  const labelDefs = d => (d && d.labels ? d.labels.filter(l => !l.deleted) : STARTER.map(([id, name]) => ({ id, name })));
+  function labelsOn(own) { const on = {}; for (const o of own) for (const [rel, by] of Object.entries(obj(o && o.assign))) for (const [id, [v, at]] of Object.entries(by)) { const e = on[rel] = on[rel] || {}; if (!e[id] || at > e[id][1]) e[id] = [v, at]; } return (rel, id) => !!(on[rel] && on[rel][id] && on[rel][id][0]); }
 
   // ---------- posts: where one goes, and whose turn it is (src/renderer/posts.js) ----------
   const TO = {
@@ -188,5 +232,5 @@
     return [at(W, w, cx) / W, at(H, h, cy) / H, w / W, h / H];
   }
 
-  Object.assign(out, { TO, FORMATS, toOf, postTo, sig, history, postState, lastNote, byDate, crop, apply, client, clientOf, dueOf, pickOf, base, state, tally, csv, photos, sideOf, SNEAK, obj });
+  Object.assign(out, { archive, place, color, labelDefs, labelsOn, TO, FORMATS, toOf, postTo, sig, history, postState, lastNote, byDate, crop, apply, client, clientOf, dueOf, pickOf, base, state, tally, csv, photos, sideOf, SNEAK, obj });
 })(typeof window === 'undefined' ? module.exports : (window.Lists = {}));

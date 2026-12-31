@@ -45,7 +45,7 @@
   function ended() { if (!token) return; token = null; store.set(KEY, null); clearTimeout(endTimer); on.ended(); }
   const live = () => { if (token && Date.now() > token.until) ended(); return !!token; };
   function start() { prepare(); if (comeBack()) return true; const old = store.get(KEY); if (old && old.scope === SCOPE && old.until > Date.now() + 30e3) { token = old; watch(); on.signed(); flush(); return true; } store.set(KEY, null); return false; }
-  function signOut() { const t = token && token.t; token = null; clearTimeout(endTimer); [KEY, HINT].forEach(k => store.set(k, null)); if (t && window.google && google.accounts) google.accounts.oauth2.revoke(t); }
+  function signOut() { if (window.caches) caches.delete(SHELF).catch(() => {}); const t = token && token.t; token = null; clearTimeout(endTimer); [KEY, HINT].forEach(k => store.set(k, null)); if (t && window.google && google.accounts) google.accounts.oauth2.revoke(t); }
 
   // ---------- Google Drive ----------
   const err = (text, more) => Object.assign(new Error(text), more);
@@ -74,6 +74,14 @@
   const about = () => call('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,permissionId)');
   const read = id => call(at(id, { alt: 'media' }));
   const text = async id => (await read(id)).text();
+  // The big lists (several MB each) stay on the phone until they change, so opening the app doesn't
+  // download them every time. Signing out takes them away.
+  const SHELF = 'bh-lists', shelf = () => (window.caches ? caches.open(SHELF) : Promise.reject(new Error('no shelf')));
+  async function big(f) { // { id, name, modifiedTime }
+    const key = `kept/${encodeURIComponent(f.name)}`, v = `${f.id} ${f.modifiedTime}`;
+    try { const r = await (await shelf()).match(key); if (r && r.headers.get('x-version') === v) return await r.text(); } catch { /* then from Drive */ }
+    const t = await text(f.id); shelf().then(c => c.put(key, new Response(t, { headers: { 'x-version': v } }))).catch(() => {}); return t;
+  }
   // Everything in a few folders and the folders in them, down to `deep` levels: [{ …, top, path }]
   async function tree(tops, fields, deep = 3) {
     let level = tops.map(t => ({ id: t.id, top: t.id, path: '' })); const out = [];
@@ -218,5 +226,5 @@
   async function move(id, from, to) { await call(at(id, { addParents: to, removeParents: from, fields: 'id,parents' }), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' }); }
   const folder = async (parent, name) => (await call(at('', { fields: 'id,name' }), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parents: [parent], mimeType: FOLDER }) })).json();
 
-  window.Drive = { on, start, signIn, signInOtherWay, signOut, live, store, list, about, inside, child, info, read, text, tree, picture, addList, value, load, change, flush, test, move, folder, FOLDER, hint: v => store.set(HINT, v), waiting: () => queue.length, drop: () => { queue = []; keep(); }, way: () => how, until: () => (token ? token.until : 0) };
+  window.Drive = { on, start, signIn, signInOtherWay, signOut, live, store, list, about, inside, child, info, read, text, big, tree, picture, addList, value, load, change, flush, test, move, folder, FOLDER, hint: v => store.set(HINT, v), waiting: () => queue.length, drop: () => { queue = []; keep(); }, way: () => how, until: () => (token ? token.until : 0) };
 })();

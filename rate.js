@@ -14,14 +14,18 @@
   const left = p => !mine(p) && !shootVoted(App.me(), p.s);
   const waits = p => starsOf(App.them(), p.rel) >= 4 || voted(App.them(), p.rel);
   const fits = (p, x = f) => p.s.side === x.side && (x.k === 'all' || (x.k === 'wait' ? waits(p) : x.k === 'type' ? p.s.type === x.v : p.s.area === x.v));
-  async function load() {
+  // Asked for twice at once, it's still done once.
+  let job = null, sys = [], over = {};
+  const load = () => job || (job = reload().finally(() => { job = null; }));
+  async function reload() {
     try {
-      const sys = await Drive.inside(App.dirs().sys, 'id,name,modifiedTime'), at = k => sys.find(x => x.name === k), ix = at('photo_index.csv'), no = at('do_not_use.json'), ov = at('shoot_overrides.json');
+      sys = await Drive.inside(App.dirs().sys, 'id,name,modifiedTime');
+      const at = k => sys.find(x => x.name === k), ix = at('photo_index.csv'), no = at('do_not_use.json'), ov = at('shoot_overrides.json');
       if (!ix || !no) throw new Error('Couldn’t check which photos not to use, so no photo is shown.');
       const stamp = [ix, no, ov].map(x => x && x.id + x.modifiedTime).join();
       const json = async (x, v) => { if (!x) return v; const j = JSON.parse(await Drive.text(x.id)); if (!j || typeof j !== 'object') throw new Error('Couldn’t check which photos not to use, so no photo is shown.'); return j; };
-      const [t, off, over] = await Promise.all([stamp === got ? null : Drive.text(ix.id), stamp === got ? null : json(no), stamp === got ? null : json(ov, {}), ...App.people().map(p => Drive.load('rate:' + p.id))]);
-      if (stamp !== got) { index = Lists.photos(t, off, over); got = stamp; }
+      const [t, off, ov2] = await Promise.all([stamp === got ? null : Drive.big(ix), stamp === got ? null : json(no), stamp === got ? null : json(ov, {}), ...App.people().map(p => Drive.load('rate:' + p.id))]);
+      if (stamp !== got) { index = Lists.photos(t, off, ov2); over = ov2; got = stamp; }
       // Agreed by both, also when a Mac hasn't put it on the agreed list yet.
       const two = App.people().map(p => p.id), both = p => two.length > 1 && two.every(w => voted(w, p.rel) || shootVoted(w, p.s));
       photos = index.filter(p => !both(p) || log.includes(p.rel)); byRel = new Map(photos.map(p => [p.rel, p])); why = '';
@@ -42,25 +46,26 @@
 
   // ---------- getting photos, a few ahead ----------
   const dirs = new Map(); let running = 0; const line = [];
-  function names(folder) { // everything in a shoot's folder: { file name: id }
+  function names(folder) { // everything in a shoot's folder: { file name: { id, thumbnailLink } }
     if (!dirs.has(folder)) {
-      const p = (async () => { const parts = folder.split('/').slice(1); let id = App.dirs().shoots, k = 'Shoots'; for (const x of parts) { k += '/' + x; if (!dirs.has(k + '|')) dirs.set(k + '|', Drive.child(id, x)); const d = await dirs.get(k + '|'); if (!d) throw new Error('That shoot’s folder isn’t in Drive under this name.'); id = d.id; } return new Map((await Drive.inside(id, 'id,name')).map(x => [x.name.normalize('NFC'), x.id])); })();
-      dirs.set(folder, p); p.catch(() => { for (const k of [...dirs.keys()]) if (k === folder || (k.endsWith('|') && folder.startsWith(k.slice(0, -1)))) dirs.delete(k); });
+      const p = (async () => { const parts = folder.split('/').slice(1); let id = App.dirs().shoots, k = 'Shoots'; for (const x of parts) { if (!dirs.has(k + '|')) dirs.set(k + '|', Drive.inside(id, 'id,name').then(l => new Map(l.map(y => [y.name.normalize('NFC'), y.id])))); const d = (await dirs.get(k + '|')).get(x.normalize('NFC')); if (!d) throw new Error('That shoot’s folder isn’t in Drive under this name.'); id = d; k += '/' + x; } const m = new Map((await Drive.inside(id, 'id,name,thumbnailLink')).map(x => [x.name.normalize('NFC'), x])); m.at = Date.now(); return m; })();
+      dirs.set(folder, p); p.catch(() => { for (const k of [...dirs.keys()]) if (k === folder || (k.endsWith('|') && `${folder}/`.startsWith(k.slice(0, -1) + '/'))) dirs.delete(k); });
     }
     return dirs.get(folder);
   }
+  const blobs = new Map(); // the photo itself, for sharing
   const next = () => { while (running < 3 && line.length) { const j = line.shift(); running++; j().finally(() => { running--; next(); }); } };
   function picture(p) {
     if (!pics.has(p.rel)) {
-      const job = new Promise((ok, no) => { line.push(async () => { try { ok(URL.createObjectURL(await (await Drive.read(await idOf(p))).blob())); } catch (e) { no(e); } }); });
+      const job = new Promise((ok, no) => { line.push(async () => { try { const b = await (await Drive.read(await idOf(p))).blob(); blobs.set(p.rel, b); ok(URL.createObjectURL(b)); } catch (e) { no(e); } }); });
       pics.set(p.rel, job); job.catch(() => pics.delete(p.rel)); next();
     }
     return pics.get(p.rel);
   }
+  const trim = near => { for (const [k, p] of pics) if (!near.has(k) && pics.size > 14) { pics.delete(k); blobs.delete(k); p.then(u => URL.revokeObjectURL(u), () => {}); } };
   function ahead() {
     const near = new Set(list.slice(Math.max(0, cur - 3), cur + AHEAD).map(p => p.rel));
-    for (const [k, p] of pics) if (!near.has(k) && pics.size > 14) { pics.delete(k); p.then(u => URL.revokeObjectURL(u), () => {}); }
-    list.slice(cur, cur + AHEAD).forEach(p => { picture(p).catch(() => {}); });
+    trim(near); list.slice(cur, cur + AHEAD).forEach(p => { picture(p).catch(() => {}); });
   }
 
   // ---------- the stack of cards ----------
@@ -176,6 +181,12 @@
   }
   // For the posts: a photo by its path, if it may be shown. null: it may not, or it's gone.
   const photo = rel => { const p = byRel.get(rel), two = App.people().map(x => x.id); return p && !(two.length > 1 && two.every(w => voted(w, rel) || shootVoted(w, p.s))) ? p : null; };
-  const idOf = async p => { const id = (await names(p.s.folder)).get(p.rel.split('/').pop().normalize('NFC')); if (!id) throw new Error('That photo isn’t in Drive under this name.'); return id; };
-  window.Rate = { photo, picture, idOf, ready: () => !!photos, why: () => why, load, home, reset: () => { photos = null; index = null; got = ''; f = null; log = []; list = []; why = ''; for (const p of pics.values()) p.then(u => URL.revokeObjectURL(u), () => {}); pics.clear(); dirs.clear(); [LOG, WANT].forEach(k => Drive.store.set(k, null)); }, retry: () => { if (!open) return; deck.querySelectorAll('[data-again]').forEach(b => b.click()); } };
+  const fileOf = async p => { const x = (await names(p.s.folder)).get(p.rel.split('/').pop().normalize('NFC')); if (!x) throw new Error('That photo isn’t in Drive under this name.'); return x; }, idOf = async p => (await fileOf(p)).id;
+  // A small copy from Google, for rows and grids. Its address stops working after a while, so then it's asked again.
+  const small = new Map();
+  function thumb(p) {
+    if (!small.has(p.rel)) { const once = async () => Drive.picture(await fileOf(p), 400, { light: true }), j = once().catch(async e => { const m = await names(p.s.folder); if (Date.now() - m.at < 20 * 6e4) throw e; dirs.delete(p.s.folder); return once(); }); small.set(p.rel, j); j.catch(() => small.delete(p.rel)); }
+    return small.get(p.rel);
+  }
+  window.Rate = { photo, picture, thumb, trim, blob: rel => blobs.get(rel), starsOf, voted, two: () => App.people().map(p => own(p.id)).map(o => Lists.obj(o.photos)), data: () => ({ list: photos, over, stamp: got, file: k => sys.find(x => x.name === k) }), ready: () => !!photos, why: () => why, load, home, reset: () => { photos = null; index = null; got = ''; f = null; log = []; list = []; why = ''; for (const p of pics.values()) p.then(u => URL.revokeObjectURL(u), () => {}); pics.clear(); blobs.clear(); small.clear(); dirs.clear(); [LOG, WANT].forEach(k => Drive.store.set(k, null)); }, retry: () => { if (!open) return; deck.querySelectorAll('[data-again]').forEach(b => b.click()); } };
 })();

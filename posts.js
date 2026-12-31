@@ -16,16 +16,11 @@
   const stateName = x => STATE[state(x)] || `Waiting for ${P()}`;
 
   // ---------- small pictures for the rows ----------
-  const small = new Map();
-  function thumb(rel) {
-    const p = Rate.photo(rel); if (!p) return Promise.reject(new Error('not shown'));
-    if (!small.has(rel)) { const job = Rate.idOf(p).then(id => Drive.info(id, 'id,thumbnailLink')).then(f => Drive.picture(f, 240, { light: true })).catch(() => Rate.picture(p)); small.set(rel, job); job.catch(() => small.delete(rel)); }
-    return small.get(rel);
-  }
+  const thumb = rel => { const p = Rate.photo(rel); return p ? Rate.thumb(p).catch(() => Rate.picture(p)) : Promise.reject(new Error('not shown')); };
   function wire(el) {
     el.querySelectorAll('[data-p]').forEach(b => {
       const x = get(b.dataset.p), c = $('.cover', b), rel = x && x.rels.find(Rate.photo); if (!x) return; b.onclick = () => open(x.id);
-      if (rel) thumb(rel).then(u => { if (c.isConnected && !c.firstChild) { const i = new Image(); i.referrerPolicy = 'no-referrer'; i.alt = ''; i.onerror = () => { i.remove(); small.delete(rel); }; i.src = u; c.append(i); } }, () => {});
+      if (rel) thumb(rel).then(u => { if (c.isConnected && !c.firstChild) { const i = new Image(); i.referrerPolicy = 'no-referrer'; i.alt = ''; i.onerror = () => i.remove(); i.src = u; c.append(i); } }, () => {});
     });
   }
   const row = (x, title, sub, late) => `<button class="row" data-p="${esc(x.id)}"><span class="cover"></span><span class="grow"><b>${esc(title || x.name || 'Untitled post')}${side(x) === 'headshots' ? ' <em>Headshots</em>' : ''}</b><small class="${late ? 'late' : ''}">${sub}</small></span></button>`;
@@ -129,5 +124,5 @@
 
   // Something new came in: show it where you are.
   function again() { const s = UI.top(), y = scrollY; if (!s) return; if (s.name === 'posts') { all(); scrollTo(0, y); } else if (s.name === 'post' && !busy && !UI.typing()) paint(); }
-  window.Posts = { load, list, state, row, line, label: brief, when, wire, open, page, again, known: () => known, why: () => why, reset: () => { known = false; why = at = shown = ''; small.clear(); } };
+  window.Posts = { load, list, state, row, line, label: brief, when, wire, open, page, again, known: () => known, why: () => why, reset: () => { known = false; why = at = shown = ''; } };
 })();
