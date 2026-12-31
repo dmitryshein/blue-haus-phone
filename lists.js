@@ -191,7 +191,7 @@
     const dir = r => (r[F] || '').replace(/\/+$/, '');
     const own = new Set(); for (const r of rows) if (/^y/i.test(r[D] || '') || /_DO-NOT-POST$/.test(dir(r))) { own.add(dir(r)); off.add(dir(r)); }
     for (const r of rows.slice(1)) {
-      const folder = dir(r); if (!folder || !r[N] || off.has(folder)) { if (folder && r[N] && !own.has(folder)) { const p = folder.split('/').pop().split('_'), s = aside.get(folder) || { folder, name: p.join('_'), date: r[W] || p[0] || '', client: pretty(p.slice(p.length > 3 ? 3 : 2).join(' ')), count: 0 }; s.count++; aside.set(folder, s); } continue; }
+      const folder = dir(r); if (!folder || !r[N] || off.has(folder)) { if (folder && r[N]) { const p = folder.split('/').pop().split('_'), s = aside.get(folder) || { folder, name: p.join('_'), date: r[W] || p[0] || '', client: pretty(p.slice(p.length > 3 ? 3 : 2).join(' ')), clientOwned: own.has(folder), sneakOnly: true, count: 0 }; s.count++; if (!SNEAK.test(r[SP] || '')) s.sneakOnly = false; aside.set(folder, s); } continue; }
       let s = shoots.get(folder);
       if (!s) {
         const p = folder.split('/').pop().split('_'), date = r[W] || p[0] || '', raw = pretty(r[T]) || pretty(p[1]), type = (obj(over.shoots)[folder] || {}).type || TYPE_FIX[raw.toLowerCase()] || raw;
@@ -203,7 +203,7 @@
       const w = parseInt(r[WI], 10) || 0, h = parseInt(r[HE], 10) || 0;
       list.push({ rel, s, i: list.length, file: r[N], o: r[O] || (w && h ? (h > w * 1.05 ? 'vertical' : w > h * 1.05 ? 'horizontal' : 'square') : ''), hour: r[H] ? parseInt(r[H], 10) : -1, sneak: SNEAK.test(r[SP] || '') });
     }
-    list.sort((a, b) => b.s.date.localeCompare(a.s.date) || a.i - b.i); list.aside = [...aside.values()]; return list; // aside: shoots you agreed not to use, only to know they're filed
+    list.sort((a, b) => b.s.date.localeCompare(a.s.date) || a.i - b.i); list.aside = [...aside.values()]; return list; // aside: shoots whose photos are off limits, without their photos, only to know they're filed
   }
 
   // ---------- what search looks through (src/main/archive.js, load and applyTypes) ----------
@@ -214,7 +214,7 @@
   function look(o, ...names) { for (const n of names) for (const k of Object.keys(o)) if (letters(k) === letters(n) && o[k]) return o[k]; return ''; }
   const place = s => s.area || (s.location ? s.location.split(',')[0] : '') || s.borough || '';
   function archive(list, tagText, sheetText, over, names) {
-    const sheet = new Map(), tags = new Map(), at = new Map(), shoots = [], photos = [], DNP = '_DO-NOT-POST';
+    const sheet = new Map(), tags = new Map(), at = new Map(), shoots = [], photos = [], off = new Map(), DNP = '_DO-NOT-POST';
     for (const r of table(sheetText)) { const id = look(r, 'Shoot ID'); if (id) sheet.set(id, r); }
     const rows = csv(tagText || ''), R = (rows[0] || []).indexOf('relpath'), T = (rows[0] || []).indexOf('tags');
     if (R >= 0 && T >= 0) for (const r of rows.slice(1)) { let p = (r[R] || '').trim().replace(/\\/g, '/').replace(/^\/+/, ''); const m = p.startsWith('Shoots/') ? null : p.match(/^((\d{4})-\d{2}-\d{2}_[^/]+)\/(.+)$/); if (m) p = `Shoots/${m[2]}/${p}`; tags.set(p, r[T] || ''); }
@@ -222,7 +222,7 @@
       const f = p.s.folder; let k = at.get(f);
       if (k === undefined) {
         const r = p.s.ids.map(id => sheet.get(id)).find(Boolean) || {}, type = look(r, 'Type'), named = obj(obj(names)[f] || obj(names)[f + DNP]);
-        if (/DO NOT POST/i.test(look(r, 'Tags'))) k = -1; else {
+        if (/DO NOT POST/i.test(look(r, 'Tags'))) { k = -1; off.set(f, { folder: f, name: f.split('/').pop(), date: p.s.date, client: p.s.client, clientOwned: true, sneakOnly: false, count: 1 }); } else {
           const s = { folder: f, name: f.split('/').pop(), id: p.s.ids.join(', '), date: look(r, 'Date') || p.s.date, type: (obj(over.shoots)[f] || {}).type || type || p.s.type, subtype: look(r, 'Subtype'), client: named.client || look(r, 'Client') || p.s.client, area: look(r, 'Area') || p.s.area, location: look(r, 'Location (as booked)', 'Location'), borough: look(r, 'City / Borough', 'City/Borough', 'City'), state: look(r, 'State'), photographer: look(r, 'Photographer(s)', 'Photographers', 'Photographer'), timeOfDay: look(r, 'Time of Day'), named: !!named.client, fileClient: look(r, 'Client') || p.s.client, sneakOnly: true, count: 0 };
           s.type = TYPE_FIX[s.type.toLowerCase()] || s.type; s.season = look(r, 'Season') || (+s.date.slice(5, 7) ? seasonOf(s.date) : ''); s.year = s.date.slice(0, 4); s.side = sideOf(s.type, over); k = shoots.push(s) - 1;
         }
@@ -231,7 +231,8 @@
       if (k < 0) continue;
       shoots[k].count++; if (!p.sneak) shoots[k].sneakOnly = false; photos.push({ rel: p.rel, file: p.file, s: k, shoot: shoots[k], o: p.o, hour: p.hour, tags: (tags.get(p.rel) || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean), hero: false, dnp: false });
     }
-    return { shoots, photos, at, customTypes: over.types || [] };
+    const aside = [...(list.aside || []), ...off.values()].map(s => { const c = obj(obj(names)[s.folder] || obj(names)[s.folder.replace(DNP, '')]).client; return { type: '', ...s, client: c || s.client, fileClient: s.client }; });
+    return { shoots, photos, at, aside, customTypes: over.types || [] };
   }
   // Does a photo have this color or mood? (src/renderer/colors.js)
   function color(c, kind, v) {

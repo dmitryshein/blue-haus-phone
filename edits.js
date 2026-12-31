@@ -161,5 +161,7 @@
     try { const D = App.dirs(); await shift(d.c, D.done, D.edit); Drive.change('edits', { op: 'approved', folder: d.c.name, v: null }, 0); done = done.filter(x => x !== d); all.push(d.c); all.sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.made - b.made); App.home(); toast(`${d.c.client} isn’t approved anymore`); } catch (e) { d.busy = false; toast(`Couldn’t undo it. ${e.message}`, '', null, 7000); }
   }
 
-  window.Edits = { load, home, jobs, row, said, wire, may, loaded: () => !!all, why: () => why, reset: () => { all = null; done = []; why = ''; }, again: () => { if (E && !E.busy && !UI.typing()) reread(E); }, at: () => at };
+  // How many of a client's photos need changes, and how many came back changed (for progress).
+  const sent = name => { const c = (all || []).find(x => x.name === name), t = c ? tally(c.files, marks(c)) : null; return { fix: t ? t.fix : 0, back: t ? t.new : 0 }; };
+  window.Edits = { all: () => all || [], sent, open, load, home, jobs, row, said, wire, may, loaded: () => !!all, why: () => why, reset: () => { all = null; done = []; why = ''; }, again: () => { if (E && !E.busy && !UI.typing()) reread(E); }, at: () => at };
 })();

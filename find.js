@@ -4,6 +4,7 @@
   const { $, esc, n, icon, toast } = UI, SIDE = { weddings: 'Photography', headshots: 'Headshots' }, LAST = 'bh.finds', PAGE = 60;
   // Good first words, if there are photos for them.
   const SEEN = Object.entries({ 'proposal-kneel': 'One knee', 'ring-closeup': 'Ring close up', kiss: 'Kiss', 'first-look': 'First look', 'first-dance': 'First dance', 'golden-hour': 'Golden hour', skyline: 'Skyline', 'brooklyn-bridge': 'Brooklyn Bridge', snow: 'Snow', 'fall-foliage': 'Fall leaves', 'spring-bloom': 'Cherry blossoms', night: 'Night', backdrop: 'Backdrop', office: 'Office', 'group-photo': 'Group photo', speaker: 'Speaker', stage: 'Stage', solo: 'Solo' });
+  let P = null; // picking photos for a post
   let D = null, made = [], why = '', job = null, colors = null, side = 'weddings', M = null, hasLabel = () => false, ideas = {};
   const whole = v => v.toLocaleString('en-US'), many = t => ({ Family: 'Families', Portraits: 'Portraits', Headshots: 'Headshots', Commercial: 'Commercial' }[t] || (/s$/.test(t) ? t : t + 's'));
   window.Vendors = { hay: () => '' };
@@ -60,7 +61,7 @@
   const remember = () => { const q = M && M.q.trim(); if (q && M.list && M.list.length) Drive.store.set(LAST, [q, ...lately().filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 6)); };
   function open() { const l = Drive.store.get('bh.side'); if (SIDE[l]) side = l; M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ show: screen, hide: () => { clearTimeout(soon); }, name: 'find' }); $('#q').focus(); load().then(() => { if (UI.top().name === 'find') draw(); }); }
   function screen() {
-    $('#app').innerHTML = `<div class="page find"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><label class="ask">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="120" aria-label="Search your photos" placeholder="fall proposal vertical"><button id="wipe" type="button" aria-label="Clear">${icon('x')}</button></label></header><div class="chips slide" id="sug"></div><div id="res"></div></div>`;
+    $('#app').innerHTML = `<div class="page find"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><label class="ask">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="120" aria-label="Search your photos" placeholder="fall proposal vertical"><button id="wipe" type="button" aria-label="Clear">${icon('x')}</button></label></header><div class="chips slide" id="sug"></div>${P ? `<p class="soft" id="how">${P.max === 1 ? 'Tap the one you want.' : 'Tap photos to pick them.'} Hold one to look closer.</p>` : ''}<div id="res"></div>${foot()}</div>`; wireFoot();
     const q = $('#q'); q.value = M.q; $('#back').onclick = UI.back; $('#wipe').onclick = e => { e.preventDefault(); say(''); q.focus(); };
     q.oninput = () => { M.q = q.value; clearTimeout(soon); soon = setTimeout(() => { M.shown = PAGE; draw(); }, 140); }; q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(soon); draw(); remember(); q.blur(); } };
     // Looking through the photos puts the keyboard away.
@@ -99,7 +100,7 @@
   // ---------- a grid that grows as you scroll ----------
   let eye = null;
   function tiles(el, S) {
-    if (eye) eye.disconnect(); const from = k => S.list.slice(k, k + PAGE).map((p, i) => { const s = shootOf(p); return `<button class="tile" data-k="${k + i}" aria-label="${esc([s.type, Lists.place(s), nice(s.date), top(p) ? 'Top of the top' : ''].filter(Boolean).join(', '))}"><span class="ph"></span>${top(p) ? `<i class="top1">${icon('star')}</i>` : ''}</button>`; }).join('');
+    if (eye) eye.disconnect(); const from = k => S.list.slice(k, k + PAGE).map((p, i) => { const s = shootOf(p); return `<button class="tile${P && (P.sel.includes(p.rel) || P.have.has(p.rel)) ? ' on' : ''}" data-k="${k + i}" data-r="${esc(p.rel)}" aria-label="${esc([s.type, Lists.place(s), nice(s.date), top(p) ? 'Top of the top' : ''].filter(Boolean).join(', '))}"><span class="ph"></span>${top(p) ? `<i class="top1">${icon('star')}</i>` : ''}${P ? mark(p.rel) : ''}</button>`; }).join('');
     const add = k => { el.insertAdjacentHTML('beforeend', from(k)); for (const b of [...el.children].slice(k)) eye.observe(b); };
     eye = new IntersectionObserver(l => l.forEach(x => {
       if (!x.isIntersecting) return; eye.unobserve(x.target); const k = +x.target.dataset.k, p = S.list[k], r = p && Rate.photo(p.rel), ph = $('.ph', x.target);
@@ -107,16 +108,49 @@
       if (r) Rate.thumb(r).then(u => { if (!ph.isConnected || ph.firstChild) return; const i = new Image(); i.referrerPolicy = 'no-referrer'; i.alt = ''; i.onerror = () => i.remove(); i.src = u; ph.append(i); }, () => { if (ph.isConnected) ph.innerHTML = `<small>${esc(shootOf(p).client || '')}</small>`; });
     }), { rootMargin: '500px' });
     for (let k = 0; k < Math.min(S.shown, S.list.length); k += PAGE) add(k);
-    el.onclick = e => { const b = e.target.closest('.tile'); if (b) { if (S === M) remember(); one(S, +b.dataset.k); } };
+    el.onclick = e => { const b = e.target.closest('.tile'); if (!b) return; if (S === M) remember(); if (P) { if (held) { held = false; return; } take(S.list[+b.dataset.k].rel); } else one(S, +b.dataset.k); }; if (P) hold(el, S);
+  }
+
+  // ---------- picking photos for a post ----------
+  // The same search and the same shoots, but a tap picks. Opened over whatever asked for photos, which gets
+  // them when it's done. o: { rels: start in the first one's shoot, have: in the post already, max, word, done }
+  const used = rel => Kit.ready() && Kit.rules().Posts.usedOn(rel, 'instagram');
+  const mark = rel => { const k = P.sel.indexOf(rel); return `${k >= 0 && P.max > 1 ? `<b class="num">${k + 1}</b>` : k >= 0 || P.have.has(rel) ? `<b class="num">${icon('check')}</b>` : ''}${used(rel) ? '<small class="was">Posted</small>' : ''}`; };
+  const foot = () => (P ? '<div class="foot" id="pf"></div>' : '');
+  function wireFoot() {
+    const f = $('#pf'); if (!f) return; const k = P.sel.length, last = k && Rate.photo(P.sel[k - 1]), t = UI.top(), inside = t.name === 'shoot';
+    f.innerHTML = k ? `<div class="picked"><b>${n(k, 'photo')}</b>${last && !inside ? `<button id="msh">More from ${esc((D.shoots[D.at.get(last.s.folder)] || last.s).client || 'this shoot')}</button>` : ''}</div><button class="big" id="pnext">${esc(P.word)}</button>` : '';
+    if (k) { $('#pnext').onclick = finishPick; if ($('#msh')) $('#msh').onclick = () => shoot(last); }
+  }
+  function take(rel) {
+    if (P.have.has(rel)) { toast('That one is in the post already'); return; }
+    const k = P.sel.indexOf(rel);
+    if (k >= 0) P.sel.splice(k, 1); else if (P.max === 1) P.sel = [rel]; else if (P.sel.length + P.have.size >= P.max) { toast(`${n(P.max, 'photo')} at most`); return; } else P.sel.push(rel);
+    if (navigator.vibrate) navigator.vibrate(6);
+    document.querySelectorAll('.tile').forEach(b => { const r = b.dataset.r, on = P.sel.includes(r) || P.have.has(r); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.querySelectorAll('.num, .was').forEach(x => x.remove()); b.insertAdjacentHTML('beforeend', mark(r)); }); wireFoot();
+  }
+  let held = false, timer = null;
+  function hold(el, S) {
+    let at = null; const stop = () => { clearTimeout(timer); at = null; }; el.oncontextmenu = e => e.preventDefault();
+    el.onpointerdown = e => { const b = e.target.closest('.tile'); held = false; stop(); if (!b) return; at = [e.clientX, e.clientY]; timer = setTimeout(() => { held = true; const p = Rate.photo(S.list[+b.dataset.k].rel); if (p) Rate.picture(p).then(u => { if (P) UI.view(u, ''); }, er => toast(er.message)); }, 420); };
+    el.onpointermove = e => { if (at && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 9) stop(); }; el.onpointerup = el.onpointercancel = el.onpointerleave = stop;
+  }
+  function finishPick() { const { sel, done, at } = P; UI.back(UI.depth() - at, () => done(sel)); }
+  function pick(o) {
+    const old = M, first = { name: 'find', hide: () => { clearTimeout(soon); P = null; M = old; } }, l = Drive.store.get('bh.side'); if (SIDE[l]) side = l; if (o.side) side = o.side;
+    P = { max: 20, word: 'Next', ...o, sel: [], have: new Set(o.have || []), at: UI.depth() }; const from = (o.rels || []).map(Rate.photo).find(Boolean);
+    if (from && D) { shoot(from, first.hide); return; }
+    M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ ...first, show: screen }); load().then(() => { if (UI.top().name === 'find') draw(); });
   }
 
   // ---------- one shoot ----------
-  function shoot(p) {
+  function shoot(p, bye) {
     const f = Rate.photo(p.rel); if (!f) return; const S = { list: null, shown: PAGE, folder: f.s.folder };
-    UI.go({ name: 'shoot', hide: () => {}, show: () => {
+    UI.go({ name: 'shoot', hide: () => { if (bye) bye(); }, show: () => {
       const k = D.at.get(S.folder), s = D.shoots[k]; if (!s) { UI.back(); return; } S.list = run('', { shoot: k, sort: 'oldest' }).list;
-      $('#app').innerHTML = `<div class="page"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow"><h1>${esc(s.client || s.type)}</h1><p>${esc([s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '))}</p></div></header><p class="soft">${n(S.list.length, 'photo')}</p><div class="tiles"></div></div>`;
-      $('#back').onclick = UI.back; tiles($('.tiles'), S);
+      $('#app').innerHTML = `<div class="page"><header class="top"><button class="round" id="back" aria-label="Back">${icon('back')}</button><div class="grow"><h1>${esc(s.client || s.type)}</h1><p>${esc([s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '))}</p></div>${P && bye ? `<button class="round" id="allp" aria-label="Search all photos">${icon('search')}</button>` : ''}</header><p class="soft">${P ? `Tap ${P.max === 1 ? 'the one you want' : 'photos to pick them'}. Hold one to look closer.` : n(S.list.length, 'photo')}</p><div class="tiles"></div>${P ? foot() : App.saves() ? `<div class="foot"><button class="big alt" id="mkpost">Make a post from this shoot</button></div>` : ''}</div>`;
+      $('#back').onclick = UI.back; tiles($('.tiles'), S); wireFoot(); if ($('#mkpost')) $('#mkpost').onclick = () => Make.start({ from: S.list[0].rel });
+      if ($('#allp')) $('#allp').onclick = () => { const old = M; M = { q: '', sort: 'best', list: null, shown: PAGE }; UI.go({ name: 'find', show: screen, hide: () => { clearTimeout(soon); M = old; } }); $('#q').focus(); };
     } });
   }
 
@@ -124,15 +158,16 @@
   let V = null, turnNo = 0;
   function one(S, k) { S.at = k; UI.go({ name: 'photo', hide: () => { V = null; Drive.flush(); }, show: () => { V = { S, k: S.at }; frame(); } }); }
   function frame() {
-    $('#app').innerHTML = `<div class="full photo"><header class="top"><button class="round" id="back" aria-label="All photos">${icon('back')}</button><div class="grow"><h1 id="whose"></h1><p id="where"></p></div><span class="soft" id="nof"></span></header><div class="stage" id="stage"></div><div class="stars" id="stars">${[1, 2, 3, 4, 5].map(v => `<button data-s="${v}" aria-label="${v} star${v > 1 ? 's' : ''}">${icon('star')}</button>`).join('')}</div><p id="said2"></p><div class="two">${V.S.folder ? '' : `<button id="whole">${icon('all')} Whole shoot</button>`}<button id="send" disabled>${icon('share')} Save or share</button></div></div>`;
-    if (V.S.folder) $('.two').style.gridTemplateColumns = '1fr';
+    $('#app').innerHTML = `<div class="full photo"><header class="top"><button class="round" id="back" aria-label="All photos">${icon('back')}</button><div class="grow"><h1 id="whose"></h1><p id="where"></p></div><span class="soft" id="nof"></span></header><div class="stage" id="stage"></div><div class="stars" id="stars">${[1, 2, 3, 4, 5].map(v => `<button data-s="${v}" aria-label="${v} star${v > 1 ? 's' : ''}">${icon('star')}</button>`).join('')}</div><p id="said2"></p><button id="notes" hidden></button><div class="two acts">${V.S.folder ? '' : `<button id="whole">${icon('all')}<span>Whole shoot</span></button>`}<button id="note">${icon('note')}<span>Note</span></button><button id="mkpost" ${App.saves() ? '' : 'disabled'}>${icon('post')}<span>Make a post</span></button><button id="send" disabled>${icon('share')}<span>Save or share</span></button></div></div>`;
+    $('.two').style.gridTemplateColumns = `repeat(${$('.two').children.length}, minmax(0, 1fr))`; $('#note').onclick = $('#notes').onclick = () => { const p = cur(); if (p) Notes.open(p.rel, notes); }; $('#mkpost').onclick = () => { const p = cur(); if (p) Make.start({ rels: [p.rel] }); }; Notes.load().then(notes);
     $('#back').onclick = UI.back; V.Z = UI.zoom($('#stage'), { swipe: d => { const k = V.k + d; if (k >= 0 && k < V.S.list.length) { V.k = V.S.at = k; paint(); } } });
     $('#stars').onclick = e => { const b = e.target.closest('button'); if (b) give(+b.dataset.s); }; $('#send').onclick = send; if ($('#whole')) $('#whole').onclick = () => shoot(V.S.list[V.k]); paint();
   }
   const cur = () => V && Rate.photo((V.S.list[V.k] || {}).rel);
+  function notes() { const e = $('#notes'), p = cur(), l = e && p ? Notes.of(p.rel) : [], x = l[l.length - 1]; if (!e) return; e.hidden = !x; e.innerHTML = x ? `<span>“${esc(x.text)}”</span><small>${esc(x.who === App.me() ? 'You' : App.nameOf(x.who))}${l.length > 1 ? `, and ${l.length - 1} more` : ''}</small>` : ''; }
   function paint() {
     const x = V.S.list[V.k], p = cur(), s = shootOf(x), stage = $('#stage'), my = ++turnNo; if (!stage) return;
-    $('#whose').textContent = s.client || s.type; $('#where').textContent = [s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '); $('#nof').textContent = `${whole(V.k + 1)} of ${whole(V.S.list.length)}`; stars();
+    $('#whose').textContent = s.client || s.type; $('#where').textContent = [s.type, Lists.place(s), nice(s.date)].filter(Boolean).join(' · '); $('#nof').textContent = `${whole(V.k + 1)} of ${whole(V.S.list.length)}`; stars(); notes();
     stage.innerHTML = '<div class="spin"></div>'; V.Z.reset(); $('#send').disabled = true;
     if (!p) { stage.innerHTML = '<p class="soft">This photo can’t be used anymore.</p>'; return; }
     const put = (u, sharp) => { if (my !== turnNo || !stage.isConnected) return; let i = $('img', stage); if (i && i.dataset.sharp && !sharp) return; if (!i) { stage.innerHTML = ''; i = new Image(); i.referrerPolicy = 'no-referrer'; i.draggable = false; i.alt = $('#where').textContent; stage.append(i); } if (sharp) { i.dataset.sharp = 1; $('#send').disabled = false; } i.src = u; };
@@ -160,5 +195,5 @@
 
   // The lists may have changed since: what you're looking at stays, the next search uses the new ones.
   function again() { if (!D && !(UI.top() && UI.top().name === 'find')) return; load().then(() => { const t = UI.top(); if (t && t.name === 'find' && D && document.activeElement !== $('#q')) { const y = scrollY; draw(); scrollTo(0, y); } else if (t && t.name === 'photo' && V) stars(); }); }
-  window.Find = { open, again, run, load, ready: () => !!D, reset: () => { D = null; made = []; why = ''; colors = null; M = V = null; ideas = {}; [LAST, 'bh.side'].forEach(k => Drive.store.set(k, null)); } };
+  window.Find = { open, pick, shoot, nice, data: () => D, why: () => why, again, run, load, ready: () => !!D, reset: () => { D = null; made = []; why = ''; colors = null; M = V = P = null; ideas = {}; [LAST, 'bh.side'].forEach(k => Drive.store.set(k, null)); } };
 })();
