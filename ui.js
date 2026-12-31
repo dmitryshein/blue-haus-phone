@@ -1,0 +1,91 @@
+// The small shared parts: icons, the sheet from below, the message with Undo, going back, and zooming a photo.
+(() => {
+  const $ = (s, el = document) => el.querySelector(s), esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  const n = (k, w) => `${k.toLocaleString('en-US')} ${w}${k === 1 ? '' : 's'}`;
+  const PATHS = { back: 'M15 5l-7 7 7 7', check: 'M5 12.5l4.5 4.5L19 7.5', edit: 'M4 20l1-4L16 5l3 3L8 19z', refresh: 'M19 12a7 7 0 1 1-2-5M19 4v4h-4', undo: 'M8 5L3.5 9.500 8 14M4 9.500h10a6 6 0 0 1 0 12h-3', down: 'M6 9l6 6 6-6', right: 'M9 5l7 7-7 7', x: 'M6 6l12 12M18 6L6 18' };
+  const icon = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${PATHS[k]}"/></svg>`;
+
+  // ---------- a message at the bottom, with something to press ----------
+  let gone = null;
+  function toast(text, label, fn, ms) {
+    const t = $('#toast'); clearTimeout(gone);
+    t.innerHTML = `<span>${esc(text)}</span>${label ? `<button>${esc(label)}</button>` : ''}`; t.hidden = false;
+    if (label) $('button', t).onclick = () => { t.hidden = true; fn(); };
+    gone = setTimeout(() => { t.hidden = true; }, ms || (label ? 9000 : 4000));
+  }
+
+  // ---------- the sheet from below ----------
+  const sheet = $('#sheet'); let whenShut = null;
+  function open(html, shut) { sheet.innerHTML = `<div class="grab"></div>${html}`; whenShut = shut || null; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; return sheet; }
+  // Tidied up at once, not when the browser gets to it: another sheet may open right after.
+  const tidy = () => { if (sheet.open) return; sheet.innerHTML = ''; sheet.style.marginBottom = ''; const f = whenShut; whenShut = null; if (f) f(); };
+  const shut = () => { if (sheet.open) { sheet.close(); tidy(); } };
+  sheet.addEventListener('close', tidy);
+  sheet.addEventListener('click', e => { if (e.target === sheet && e.clientY < sheet.getBoundingClientRect().top) shut(); });
+  // The keyboard covers the bottom of the page on an iPhone, so the sheet moves up on top of it.
+  if (window.visualViewport) { const fit = () => { if (!sheet.open) return; const k = Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop); sheet.style.marginBottom = k > 60 ? `${k}px` : ''; }; visualViewport.addEventListener('resize', fit); visualViewport.addEventListener('scroll', fit); }
+  // Asks before something that matters: gives true or false.
+  const ask = (title, lines, yes, careful) => new Promise(ok => {
+    let said = false;
+    const s = open(`<h2>${esc(title)}</h2>${lines.map(l => `<p>${esc(l)}</p>`).join('')}<button class="big ${careful ? 'warn' : ''}" id="yes">${esc(yes)}</button><button class="big alt" id="no">Cancel</button>`, () => ok(said));
+    $('#yes', s).onclick = () => { said = true; shut(); }; $('#no', s).onclick = shut;
+  });
+
+  // ---------- screens, and going back with the phone's own swipe or button ----------
+  const stack = [];
+  function go(screen) { stack.push(screen); if (stack.length > 1) history.pushState({ at: stack.length }, ''); screen.show(); scrollTo(0, 0); }
+  function drop() { const s = stack.pop(); if (s && s.hide) s.hide(); const top = stack[stack.length - 1]; if (top) top.show(true); }
+  const back = () => { if (stack.length > 1) history.back(); };
+  addEventListener('popstate', () => {
+    if (stack.length < 2) return;
+    if (sheet.open || !$('#view').hidden) { shut(); closeView(); history.pushState({ at: stack.length }, ''); return; } // back closes what's on top first
+    drop();
+  });
+  const top = () => stack[stack.length - 1];
+
+  // ---------- a photo to zoom ----------
+  // Pinch or tap twice to zoom, drag to look around. Not zoomed in: a swipe goes to the next or the one before.
+  function zoom(stage, { swipe, tap, close, big } = {}) {
+    const img = () => $('img', stage), P = new Map(); let s = 1, x = 0, y = 0, from = null, moved = false, last = 0, lastAt = [0, 0], single = null;
+    const put = smooth => { const i = img(); if (!i) return; i.style.transition = smooth ? 'transform .22s ease-out' : 'none'; i.style.transform = s === 1 && !x && !y ? '' : `translate(${x}px,${y}px) scale(${s})`; stage.classList.toggle('zoomed', s > 1); if (s > 1.4 && big) big(); };
+    const clamp = () => { const i = img(), w = Math.max(0, (i.offsetWidth * s - stage.clientWidth) / 2), h = Math.max(0, (i.offsetHeight * s - stage.clientHeight) / 2); x = Math.max(-w, Math.min(w, x)); y = Math.max(-h, Math.min(h, y)); };
+    const mid = () => { const a = [...P.values()], r = stage.getBoundingClientRect(); return [a.reduce((t, p) => t + p[0], 0) / a.length - r.left - r.width / 2, a.reduce((t, p) => t + p[1], 0) / a.length - r.top - r.height / 2, a.length > 1 ? Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) : 0]; };
+    const grab = () => { const [mx, my, d] = mid(); from = { mx, my, d, s, x, y, t: performance.now() }; };
+    const reset = smooth => { s = 1; x = 0; y = 0; put(smooth); };
+    const down = e => { if (e.button || e.target.closest('button') || !img()) return; P.set(e.pointerId, [e.clientX, e.clientY]); try { stage.setPointerCapture(e.pointerId); } catch { /* already up */ } if (P.size === 1) moved = false; else moved = true; grab(); };
+    const move = e => {
+      if (!P.has(e.pointerId)) return; P.set(e.pointerId, [e.clientX, e.clientY]); const [mx, my, d] = mid(), dx = mx - from.mx, dy = my - from.my;
+      if (Math.hypot(dx, dy) > 8) moved = true;
+      if (P.size > 1 && from.d) { s = Math.max(.8, Math.min(8, from.s * d / from.d)); const k = s / from.s; x = mx - (from.mx - from.x) * k; y = my - (from.my - from.y) * k; } else if (s > 1) { x = from.x + dx; y = from.y + dy; } else { x = swipe ? dx : 0; y = close && dy > 0 ? dy : 0; }
+      put();
+    };
+    const up = (e, cancel) => {
+      if (!P.has(e.pointerId)) return; const [mx, my] = mid(), dx = mx - from.mx, dy = my - from.my, quick = performance.now() - from.t < 260; P.delete(e.pointerId);
+      if (P.size) { grab(); return; }
+      if (s <= 1.02) {
+        const far = Math.abs(dx) > (quick ? 34 : 90) && Math.abs(dx) > Math.abs(dy) * 1.3, w = from.s <= 1.02;
+        reset(true);
+        if (!cancel && w && moved && far && swipe) return swipe(dx < 0 ? 1 : -1);
+        if (!cancel && w && moved && close && dy > 90 && dy > Math.abs(dx)) return close();
+      } else { clamp(); put(true); }
+      if (cancel || moved) return;
+      const now = performance.now(), near = Math.hypot(e.clientX - lastAt[0], e.clientY - lastAt[1]) < 40;
+      if (now - last < 320 && near) { clearTimeout(single); last = 0; if (s > 1) reset(true); else { s = 2.6; x = -mx * 1.6; y = -my * 1.6; clamp(); put(true); } } else { last = now; lastAt = [e.clientX, e.clientY]; if (tap) single = setTimeout(tap, 330); }
+    };
+    stage.addEventListener('pointerdown', down); stage.addEventListener('pointermove', move); stage.addEventListener('pointerup', e => up(e)); stage.addEventListener('pointercancel', e => up(e, true));
+    stage.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    return { reset, zoomed: () => s > 1 };
+  }
+  // One photo over everything, to look closer.
+  function view(src, alt) {
+    const v = $('#view'); v.innerHTML = `<img alt="${esc(alt)}"><button class="round" id="viewX" aria-label="Close">${icon('x')}</button>`; $('img', v).src = src; v.hidden = false;
+    const old = v.cloneNode(true); v.replaceWith(old); $('#viewX', old).onclick = closeView; zoom(old, { close: closeView, tap: closeView });
+  }
+  function closeView() { const v = $('#view'); v.hidden = true; v.innerHTML = ''; }
+
+  const DAYS = 'Sun Mon Tue Wed Thu Fri Sat'.split(' '), MON = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const day = s => { const d = new Date(s + 'T12:00:00'), k = Math.round((d - new Date(today() + 'T12:00:00')) / 864e5); return k === 0 ? 'today' : k === 1 ? 'tomorrow' : k === -1 ? 'yesterday' : k > 1 && k < 7 ? DAYS[d.getDay()] : `${MON[d.getMonth()]} ${d.getDate()}`; };
+
+  window.UI = { $, esc, n, icon, toast, open, shut, ask, go, back, top, zoom, view, viewing: () => !$('#view').hidden, day, today, typing: () => sheet.open };
+})();

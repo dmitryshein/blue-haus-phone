@@ -1,138 +1,99 @@
-// A small test: sign in with Google on a phone and show one photo from the archive. Read only.
-// Nothing is sent anywhere but Google. The results that can be copied hold no names.
+// The first screen, and who's using it: finds the archive, works out whose stars are whose from who owns
+// the files, tries once that this phone can save, and shows what there is to do.
+// The code holds no names: they come from the archive, after signing in.
 (() => {
-  const $ = s => document.querySelector(s), C = window.CONFIG, SCOPE = 'https://www.googleapis.com/auth/drive.readonly', KEY = 'bh.token', STATE = 'bh.state';
-  const store = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } } };
-  const home = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const STEPS = [['home', 'Opened from the Home Screen'], ['sign', 'Signed in'], ['find', 'Found the archive'], ['lists', 'Read your ratings and what not to use'], ['photo', 'Showed a photo']];
-  const is = Object.fromEntries(STEPS.map(([k]) => [k, { at: '', say: '' }]));
-  let token = null, A = null, way = '', busy = false;
+  const { $, esc, n, icon, toast } = UI, S = Drive.store, TRIED = 'bh.saves';
+  let A = null, going = false, stage = '', fault = '', seen = 0;
+  const T = { find: 0, save: 0, edits: 0, lists: 0 };
+  const isHome = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
-  function paint() {
-    $('#steps').innerHTML = STEPS.map(([k, t]) => `<li class="${is[k].at}"><i></i><span>${t}<small></small></span></li>`).join('');
-    document.querySelectorAll('#steps small').forEach((el, i) => { const s = is[STEPS[i][0]].say; el.textContent = s; el.hidden = !s; });
+  // ---------- signing in ----------
+  function door(say) {
+    const back = !!S.get('bh.account');
+    $('#app').innerHTML = `<div class="door"><img src="icon-180.png" alt="" width="84" height="84"><h1>${back ? 'Welcome back' : 'Blue Haus'}</h1><p>${back ? 'Google asks for a tap every hour or so.' : 'Check edits and rate photos from your phone.'}</p>${say ? `<p class="note fix">${esc(say)}</p>` : ''}<div class="foot"><button class="big" id="in">${back ? 'Go on' : 'Sign in with Google'}</button><button class="link" id="other" ${say ? '' : 'hidden'}>Try another way</button></div></div>`;
+    $('#in').onclick = () => { $('#other').hidden = false; Drive.signIn(); }; $('#other').onclick = Drive.signInOtherWay;
   }
-  const step = (k, at, say = '') => { is[k] = { at, say }; paint(); };
-  const say = t => { $('#say').textContent = t; $('#say').hidden = !t; };
-  const secs = ms => `${(ms / 1000).toFixed(1)} s`;
-  function buttons() { $('#in').hidden = !!token; $('#next').hidden = !token || busy; $('#next').textContent = A ? 'Show another' : 'Try again'; $('#out').hidden = !token; $('#copy').hidden = !Object.values(is).some((x, i) => i && x.at === 'no') && is.photo.at !== 'ok'; if (token) $('#other').hidden = true; }
-
-  // Signing in. Google's own window first; the other way leaves the page and comes back.
-  const base = () => location.origin + location.pathname.replace(/index\.html$/, '');
-  function gis() { return new Promise((ok, no) => { if (window.google && google.accounts) return ok(); const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = () => no(new Error('Google’s sign-in didn’t load')); document.head.append(s); }); }
-  let client = null;
-  function prepare() {
-    return gis().then(() => { client = google.accounts.oauth2.initTokenClient({ client_id: C.clientId, scope: SCOPE, callback: r => (r.error ? refused(r.error) : signed(r, 'window')), error_callback: e => refused(e.type) }); });
-  }
-  function refused(why) {
-    const text = { access_denied: 'Google didn’t let this account in. It may not be on the test list yet.', popup_closed: 'The Google window closed before it finished.', popup_failed_to_open: 'The phone didn’t open Google’s window.' }[why] || 'Google said no';
-    step('sign', 'no', `${text} (${String(why).slice(0, 60)})`); $('#other').hidden = false; buttons();
-  }
-  function signed(r, how) {
-    if (!String(r.scope || '').split(' ').includes(SCOPE)) { step('sign', 'no', 'Signed in, but without permission to see Drive files. Try again and tick the box for Google Drive.'); buttons(); return; }
-    way = how; token = { t: r.access_token, until: Date.now() + (Number(r.expires_in) - 60) * 1000, how }; store.set(KEY, token); go();
-  }
-  $('#in').onclick = () => {
-    say(''); $('#other').hidden = false;
-    if (!client) { refused('the sign-in window isn’t ready'); return; }
-    step('sign', 'now', 'Waiting for Google'); client.requestAccessToken();
-  };
-  $('#other').onclick = () => {
-    const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); store.set(STATE, state);
-    location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: C.clientId, redirect_uri: base(), response_type: 'token', scope: SCOPE, state });
-  };
-  // Coming back from the other way: the answer is taken out of the address at once.
-  function back() {
-    const h = new URLSearchParams(location.hash.slice(1)); if (!h.has('state') && !h.has('error')) return false;
-    history.replaceState(null, '', base()); const want = store.get(STATE); store.set(STATE, null);
-    if (!want || h.get('state') !== want) { refused('it came back to a different window'); return true; }
-    if (h.has('error')) { refused(h.get('error')); return true; }
-    signed({ access_token: h.get('access_token'), expires_in: h.get('expires_in'), scope: h.get('scope') }, 'page'); return true;
-  }
-  function forget() { token = null; A = null; store.set(KEY, null); }
-  $('#out').onclick = () => { const t = token && token.t; forget(); if (t && window.google && google.accounts) google.accounts.oauth2.revoke(t); $('#photo').hidden = true; for (const k of ['sign', 'find', 'lists', 'photo']) is[k] = { at: '', say: '' }; say(''); paint(); buttons(); };
-
-  // Google Drive, reading only.
-  async function drive(path, params) {
-    const r = await fetch(`https://www.googleapis.com/drive/v3/files${path}?${new URLSearchParams({ supportsAllDrives: 'true', ...params })}`, { headers: { Authorization: 'Bearer ' + token.t } });
-    if (r.ok) return r;
-    const e = await r.json().catch(() => ({})), why = JSON.stringify(e);
-    if (r.status === 401) { forget(); throw new Error('The sign-in ran out. Sign in again.'); }
-    if (/SERVICE_DISABLED|accessNotConfigured/.test(why)) throw new Error('The Google Drive API isn’t switched on yet in Google Cloud.');
-    throw new Error(`Google Drive answered ${r.status}`);
-  }
-  const q = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  async function list(query) {
-    const out = []; let pageToken = '';
-    do { const j = await (await drive('', { q: `${query} and trashed=false`, fields: 'nextPageToken,files(id,name,mimeType,modifiedTime)', pageSize: '1000', includeItemsFromAllDrives: 'true', ...(pageToken ? { pageToken } : {}) })).json(); out.push(...j.files); pageToken = j.nextPageToken; } while (pageToken);
-    return out;
-  }
-  const child = async (id, name) => (await list(`'${q(id)}' in parents and name='${q(name)}'`))[0];
-  const read = async id => (await drive(`/${encodeURIComponent(id)}`, { alt: 'media' }));
-  function csv(text) { // rows of fields, with quotes
-    const rows = [[]]; let f = '', on = false;
-    for (let i = 0; i < text.length; i++) { const c = text[i]; if (on) { if (c === '"') { if (text[i + 1] === '"') { f += c; i++; } else on = false; } else f += c; } else if (c === '"') on = true; else if (c === ',') { rows.at(-1).push(f); f = ''; } else if (c === '\n') { rows.at(-1).push(f); f = ''; rows.push([]); } else if (c !== '\r') f += c; }
-    rows.at(-1).push(f); return rows;
+  function busyDoor(text) { stage = text; $('#app').innerHTML = `<div class="door"><img src="icon-180.png" alt="" width="84" height="84"><div class="spin"></div><p id="stage">${esc(text)}</p></div>`; }
+  function stuck(text) { $('#app').innerHTML = `<div class="door"><img src="icon-180.png" alt="" width="84" height="84"><h1>That didn’t work</h1><p>${esc(text)}</p><div class="foot"><button class="big" id="again">Try again</button><button class="link" id="out">Use another Google account</button></div></div>`; $('#again').onclick = enter; $('#out').onclick = leave; }
+  Drive.on.refused = why => { if (A) toast(why, 'Try again', () => Drive.signIn()); else door(why); };
+  Drive.on.signed = () => { bar(); enter(); };
+  Drive.on.ended = () => { if (A) bar(); else if (!going) door(); };
+  function bar() {
+    const b = $('#bar'), k = Drive.waiting(); b.hidden = !A || Drive.live(); if (b.hidden) return;
+    b.innerHTML = `<span>Google needs a tap to go on.${k ? ` ${n(k, 'change')} ${k === 1 ? 'is' : 'are'} safe on this phone.` : ''}</span><button class="pill dark">Go on</button>`; $('button', b).onclick = () => Drive.signIn();
   }
 
-  async function go() {
-    let at = 'find'; say(''); step('sign', 'ok', way === 'before' ? 'Still signed in from last time' : way === 'window' ? 'With Google’s own window' : 'By leaving the page and coming back'); busy = true; buttons();
+  // ---------- finding the archive ----------
+  async function find() {
+    const me = (await (await Drive.about()).json()).user || {}, t = performance.now();
+    if (A && A.account === me.permissionId) return A;
+    let root = null, top = {};
+    for (const f of await Drive.list(`name='${CONFIG.archive.replace(/'/g, "\\'")}' and mimeType='${Drive.FOLDER}'`, 'id,name,owners(permissionId)')) { top = Object.fromEntries((await Drive.inside(f.id)).filter(x => x.mimeType === Drive.FOLDER).map(x => [x.name, x.id])); if (top.Shoots && top._System) { root = f; break; } }
+    if (!root) throw new Error('This account can’t see the archive folder. Is it shared with it?');
+    if (!top._Selects || !top['Ona To Edit']) throw new Error('The archive looks different than expected.');
+    const rf = await Drive.child(top._Selects, '_ratings'); if (!rf) throw new Error('Nobody has rated anything yet. Rate one photo on a Mac first.');
+    const owner = f => ((f.owners || [])[0] || {}).permissionId;
+    const people = (await Drive.inside(rf.id, 'id,name,owners(permissionId)')).filter(f => /^[a-z]+\.json$/.test(f.name)).map(f => ({ id: f.name.slice(0, -5), owner: owner(f) }));
+    people.forEach(p => { p.name = p.id[0].toUpperCase() + p.id.slice(1); });
+    const mine = people.filter(p => p.owner && p.owner === me.permissionId), who = mine.length === 1 ? mine[0].id : S.get('bh.who');
+    people.forEach(p => Drive.addList('rate:' + p.id, rf.id, p.id + '.json')); Drive.addList('edits', top._Selects, '_approvals.json');
+    Drive.hint(me.emailAddress || ''); T.find = performance.now() - t;
+    return { account: me.permissionId, people, who: people.some(p => p.id === who) ? who : '', first: people.filter(p => p.owner && p.owner === owner(root)).map(p => p.id), dirs: { sys: top._System, sel: top._Selects, shoots: top.Shoots, edit: top['Ona To Edit'], done: '' }, saves: false };
+  }
+  const whois = () => new Promise(ok => { $('#app').innerHTML = `<div class="door"><h1>Who’s using this phone?</h1><p>Your stars are kept apart from your partner’s.</p><div class="foot">${A.people.map(p => `<button class="big alt" data-w="${p.id}">${esc(p.name)}</button>`).join('')}</div></div>`; document.querySelectorAll('[data-w]').forEach(b => { b.onclick = () => { S.set('bh.who', b.dataset.w); ok(b.dataset.w); }; }); });
+  async function enter() {
+    if (going) return; going = true; fault = '';
     try {
-      let t = performance.now(); step('find', 'now');
-      let root = null, top = {};
-      for (const f of await list(`name='${q(C.archive)}' and mimeType='application/vnd.google-apps.folder'`)) { top = Object.fromEntries((await list(`'${q(f.id)}' in parents`)).map(x => [x.name, x.id])); if (top.Shoots && top._System) { root = f; break; } }
-      if (!root) throw new Error('This account can’t see the archive folder. Is it shared with it?');
-      step('find', 'ok', secs(performance.now() - t));
+      if (A) { const now = await find(); if (now === A) { going = false; refresh(true); return; } Edits.reset(); Rate.reset(); A = null; location.replace(location.pathname); return; }
+      busyDoor('Finding the archive'); A = await find();
+      if (!A.who) A.who = await whois();
+      if (S.get(TRIED) === A.account) A.saves = true; else await trySaving();
+      Drive.flush(); going = false; $('#app').innerHTML = ''; UI.go({ show: home, name: 'home' }); refresh(true);
+    } catch (e) { going = false; if (!UI.top()) { A = null; if (e.tap) door(); else stuck(e.message); } else if (!e.tap) toast(e.message); }
+  }
+  // Once on every phone, on a throwaway file that's taken away again.
+  async function trySaving() {
+    busyDoor('Checking that this phone can save');
+    try { T.save = await Drive.test(A.dirs.sel); A.saves = true; S.set(TRIED, A.account); } catch (e) { if (e.tap || e.offline) throw e; A.saves = false; fault = `This phone can’t save yet: ${e.message}`; }
+  }
+  function leave() { Drive.signOut(); Drive.drop(); Edits.reset(); Rate.reset(); ['bh.who', TRIED].forEach(k => S.set(k, null)); location.replace(location.pathname); }
 
-      at = 'lists'; t = performance.now(); step('lists', 'now');
-      const [sys, sel] = await Promise.all([list(`'${q(top._System)}' in parents`), top._Selects ? list(`'${q(top._Selects)}' in parents and name='_ratings'`) : []]);
-      const dont = sys.find(x => x.name === 'do_not_use.json'), index = sys.find(x => x.name === 'photo_index.csv');
-      if (!dont || !index) throw new Error('Couldn’t check which photos not to use, so no photo is shown.');
-      const people = sel[0] ? (await list(`'${q(sel[0].id)}' in parents`)).filter(x => /\.json$/.test(x.name)) : [];
-      const [no, rows, ...rated] = await Promise.all([read(dont.id).then(r => r.json()), read(index.id).then(r => r.text()).then(csv), ...people.map(p => read(p.id).then(r => r.json()))]);
-      const col = n => { const i = rows[0].findIndex(x => x.replace(/^\uFEFF/, '').trim() === n); if (i < 0) throw new Error('The photo list looks different than expected, so no photo is shown.'); return i; }, F = col('folder'), N = col('file'), D = col('do_not_post');
-      const off = new Set([...Object.keys(no.shoots || {}), ...rated.flatMap(r => Object.keys((r.dontuse || {}).shoots || {}))]), offp = new Set([...Object.keys(no.photos || {}), ...rated.flatMap(r => Object.keys((r.dontuse || {}).photos || {}))]);
-      for (const r of rows) if (/^y/i.test(r[D] || '') || /_DO-NOT-POST$/.test(r[F] || '')) off.add(r[F]); // one marked photo is enough to leave the whole shoot out
-      const all = rows.slice(1).filter(r => r[N] && !off.has(r[F])).map(r => `${r[F]}/${r[N]}`).filter(p => !offp.has(p));
-      const best = rated.length > 1 ? all.filter(p => rated.every(r => (r.photos || {})[p] >= 4)) : [];
-      A = { shoots: top.Shoots, l: best.length ? best : all, best: best.length > 0, dirs: new Map() };
-      if (!A.l.length) throw new Error('No photo to show.');
-      step('lists', 'ok', `${all.length.toLocaleString('en-US')} photos, ${best.length.toLocaleString('en-US')} Top of the top, ${secs(performance.now() - t)}`);
-      at = 'photo'; await show();
-    } catch (e) { busy = false; fail(at, e); }
+  // ---------- the first screen ----------
+  const hello = () => { const h = new Date().getHours(); return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
+  function home() {
+    if (UI.top().name !== 'home') return;
+    $('#app').innerHTML = `<div class="page"><header class="top"><div class="grow"><p>${esc(new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</p><h1>${hello()}, ${esc(nameOf(A.who))}${hello() === 'Still up' ? '?' : ''}</h1></div><button class="round me" id="me" aria-label="Settings">${esc(nameOf(A.who)[0])}</button></header>${fault ? `<p class="note fix">${esc(fault)}</p>` : ''}<section id="hrate"></section><section id="hedits"></section></div>`;
+    $('#me').onclick = settings; Rate.home($('#hrate')); Edits.home($('#hedits'));
   }
-  function fail(at, e) { step(at, 'no', /Failed to fetch|Load failed|NetworkError/.test(e.message) ? 'No connection to Google. Try again in a moment.' : e.message); if (at !== 'photo') A = null; if (!token) step('sign', '', ''); buttons(); }
-  // Walks down to the photo by its folder names: Shoots / year / shoot / file.
-  async function find(p) {
-    const parts = p.split('/').slice(1), file = parts.pop(); let id = A.shoots, k = '';
-    for (const n of parts) { k += '/' + n; if (!A.dirs.has(k)) A.dirs.set(k, ((await child(id, n)) || {}).id); id = A.dirs.get(k); if (!id) return null; }
-    return child(id, file);
+  const part = (id, fn) => { if (UI.top().name === 'home' && $(id)) fn($(id)); };
+  async function refresh(force) {
+    if (!A || !Drive.live() || going || (!force && Date.now() - seen < 45e3)) return;
+    seen = Date.now(); Edits.again(); Rate.retry(); const t = performance.now(), took = k => { if (!T[k]) T[k] = performance.now() - t; };
+    await Promise.all([Edits.load().then(() => { took('edits'); part('#hedits', Edits.home); }), Rate.load().then(() => { took('lists'); part('#hrate', Rate.home); })]);
   }
-  let url = '';
-  async function show() {
-    const p = A.l[Math.floor(Math.random() * A.l.length)], t = performance.now(); $('#next').disabled = true; step('photo', 'now');
-    try {
-      const f = await find(p); if (!f) throw new Error('That photo isn’t in Drive under this name. Try another.');
-      const b = await (await read(f.id)).blob(), u = URL.createObjectURL(b); $('#img').src = u; await $('#img').decode(); if (url) URL.revokeObjectURL(url); url = u;
-      const [, date, type] = /\/(\d{4}-\d\d-\d\d)_([^_/]+)/.exec(p) || []; $('#img').alt = type ? `A photo from a ${type.toLowerCase()}` : 'A photo from the archive';
-      $('#cap').textContent = [A.best ? 'Top of the top' : '', type, date].filter(Boolean).join(' · '); $('#photo').hidden = false; $('#lead').hidden = true;
-      step('photo', 'ok', `${(b.size / 1e6).toFixed(1)} MB in ${secs(performance.now() - t)}`);
-    } finally { busy = false; $('#next').disabled = false; buttons(); }
-  }
-  $('#next').onclick = () => { if (Date.now() > token.until) { forget(); fail('photo', new Error('The sign-in ran out. Sign in again.')); return; } if (!A) { go(); return; } show().catch(e => fail('photo', e)); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  Drive.on.saving = s => { const d = $('#dot') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'dot' })); d.hidden = !s.problem; d.textContent = s.problem ? `${s.problem} ${s.left ? 'Kept on this phone.' : ''}` : ''; if (A && !Drive.live()) bar(); const l = $('#saved'); if (l) l.textContent = savedText(); };
 
-  // What to send back: the steps, the phone and the browser. No names, no addresses, no file names.
-  $('#copy').onclick = async () => {
-    const ua = navigator.userAgent, os = (/(iPhone OS|Android|Mac OS X) ([\d_.]+)/.exec(ua) || []).slice(1).join(' ').replace(/_/g, '.');
-    const text = ['Blue Haus phone test', os || 'unknown phone', /CriOS|Chrome/.test(ua) ? 'Chrome' : 'Safari', ...STEPS.map(([k, t]) => `${is[k].at === 'ok' ? 'Yes' : is[k].at === 'no' ? 'NO ' : '-  '} ${t}${is[k].say ? `: ${is[k].say}` : ''}`)].join('\n');
-    try { await navigator.clipboard.writeText(text); $('#copy').textContent = 'Copied'; setTimeout(() => { $('#copy').textContent = 'Copy the results'; }, 1600); } catch { say(text); $('#say').style.whiteSpace = 'pre-wrap'; }
-  };
+  // ---------- settings ----------
+  const savedText = () => (Drive.waiting() ? `${n(Drive.waiting(), 'change')} still to save` : 'Everything is saved');
+  function settings() {
+    const min = Math.max(0, Math.round((Drive.until() - Date.now()) / 6e4)), s = UI.open(`<h2>${esc(nameOf(A.who))}</h2><p id="saved">${savedText()}</p><p class="soft">${Drive.live() ? `Signed in with Google for ${min > 1 ? `another ${min} minutes` : 'a moment'}. After that it asks for one tap.` : 'Google needs a tap to go on.'}</p>${isHome ? '' : '<p class="soft">Tip: in Safari, tap Share, then Add to Home Screen, to use it like an app.</p>'}<button class="big alt" id="look">Look for changes</button><button class="big alt" id="check">Copy the connection check</button><button class="link" id="out">Sign out</button>`);
+    $('#look', s).onclick = () => { UI.shut(); refresh(true); };
+    $('#check', s).onclick = async e => { const b = e.target; try { await navigator.clipboard.writeText(report()); b.textContent = 'Copied'; } catch { b.insertAdjacentHTML('afterend', `<pre>${esc(report())}</pre>`); } };
+    $('#out', s).onclick = async () => { const k = Drive.waiting(); UI.shut(); if (k && !(await UI.ask('Sign out?', [`${n(k, 'change')} on this phone ${k === 1 ? 'isn’t' : 'aren’t'} saved yet and would be lost.`], 'Sign out anyway', true))) return; leave(); };
+  }
+  // No names, no addresses, no file names.
+  function report() {
+    const ua = navigator.userAgent, os = (/(iPhone OS|Android|Mac OS X) ([\d_.]+)/.exec(ua) || []).slice(1).join(' ').replace(/_/g, '.'), s = ms => (ms ? `${(ms / 1000).toFixed(1)} s` : 'not this time');
+    return ['Blue Haus phone app', os || 'unknown phone', `Home Screen: ${isHome ? 'yes' : 'no'}`, `Saving works: ${A.saves ? 'yes' : 'NO'}${T.save ? `, ${s(T.save)}` : ''}`, `Found the archive: ${s(T.find)}`, `Edits: ${s(T.edits)}`, `Photo lists: ${s(T.lists)}`, `Pictures of edits: ${{ plain: 'straight from Google', key: 'with the key' }[Drive.way()] || 'none yet'}`, `Waiting to save: ${Drive.waiting()}`].join('\n');
+  }
+
+  const nameOf = w => ((A && A.people.find(p => p.id === w)) || { name: w ? w[0].toUpperCase() + w.slice(1) : 'your partner' }).name;
+  window.App = { home, nameOf, me: () => A.who, them: () => (A.people.find(p => p.id !== A.who) || {}).id || '', people: () => A.people, dirs: () => A.dirs, saves: () => A.saves,
+    // Chosen in the Mac app's Settings. Until someone chooses, it's whoever the archive belongs to.
+    approvers: () => { const w = Drive.value('edits')._who; return (w && w.list) || A.first; } };
 
   if (window.top !== window) return; // never inside another page
-  step('home', home ? 'ok' : '', home ? '' : 'Not yet. In Safari: Share, then Add to Home Screen.');
-  if (!C.clientId) { say('Almost there: this page isn’t connected to Google yet.'); $('#in').disabled = true; return; }
-  prepare().catch(() => {});
-  if (back()) return;
-  const old = store.get(KEY); if (old && old.until > Date.now()) { token = old; way = 'before'; go(); } else store.set(KEY, null);
-  buttons();
+  if (!CONFIG.clientId) { $('#app').textContent = 'This page isn’t connected to Google yet.'; return; }
+  if (!Drive.start()) door();
 })();
