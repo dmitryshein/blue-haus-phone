@@ -6,8 +6,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Business health</title>
-<link rel="stylesheet" href="health.css?v=9">
-<link rel="stylesheet" href="phone.css?v=9">
+<link rel="stylesheet" href="health.css?v=10">
+<link rel="stylesheet" href="phone.css?v=10">
 </head>
 <body>
 <div class="hub">
@@ -63,7 +63,16 @@
     <p class="hub-small"><span data-draw="ovMetrics" data-source="overall" data-field="metrics_checked" data-row="0">—</span> of <span data-draw="ovMetricsTotal" data-source="overall" data-field="metrics_total" data-row="0">—</span> numbers are up to date right now.</p>
     </details>
   </div>
-  <div class="hub-garden" data-draw="garden" data-source="areaScores thisWeek">—</div>
+  <div class="hub-looks" role="group" aria-label="How to show the parts">
+    <button type="button" class="hub-look" data-look="garden" aria-pressed="true">Garden</button>
+    <button type="button" class="hub-look" data-look="bars" aria-pressed="false">Bars</button>
+    <button type="button" class="hub-look" data-look="trends" aria-pressed="false">Trends</button>
+    <button type="button" class="hub-look" data-look="numbers" aria-pressed="false">Numbers</button>
+  </div>
+  <div data-seen="garden"><div class="hub-garden" data-draw="garden" data-source="areaScores thisWeek">—</div></div>
+  <div data-seen="bars" hidden><div class="hub-bars" data-draw="bars" data-source="areaScores"></div></div>
+  <div data-seen="trends" hidden><div class="hub-trends" data-draw="trends" data-source="scoreHistory"></div></div>
+  <div data-seen="numbers" hidden><div class="hub-all" data-draw="numbers" data-source="scores"></div></div>
   <section class="hub-steps" id="this-week" data-embeddable aria-labelledby="steps-title">
     <div class="hub-steps-head">
       <h2 class="hub-steps-title" id="steps-title">Next steps this week</h2>
@@ -142,11 +151,11 @@
 
 </div>
 <!-- The numbers come from the app (health.js), out of the shared file in the archive. None are kept here. -->
-<script src="bridge.js?v=9"></script>
-<script src="d3.min.js?v=9"></script>
-<script src="runtime.js?v=9"></script>
-<script src="score.js?v=9"></script>
-<script src="garden.js?v=9"></script>
-<script src="page.js?v=9"></script>
+<script src="bridge.js?v=10"></script>
+<script src="d3.min.js?v=10"></script>
+<script src="runtime.js?v=10"></script>
+<script src="score.js?v=10"></script>
+<script src="garden.js?v=10"></script>
+<script src="page.js?v=10"></script>
 </body>
 </html>

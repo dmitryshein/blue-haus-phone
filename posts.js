@@ -53,10 +53,16 @@
     return e ? 'Changed since it was pitched, and not pitched again yet.' : 'A draft, not pitched yet.';
   }
   const BUTTONS = { learn: 'Learn more', book: 'Book', call: 'Call now', signup: 'Sign up', order: 'Order online', shop: 'Shop' };
+  // More than one caption: tap the one you like, then approve.
+  function options(x) {
+    const l = Lists.choices(x), can = App.saves() && state(x) === 'mine';
+    return `<h3>${l.length} captions to pick from</h3>${l.map((c, i) => `<button class="opt ${c.id === x.cap ? 'on' : ''}" data-opt="${esc(c.id)}" aria-pressed="${c.id === x.cap}" ${can ? '' : 'disabled'}><i></i><span><b>Option ${'ABCD'[i]}${c.by ? `<small>${c.by === App.me() ? 'yours' : `${esc(App.nameOf(c.by))}’s`}</small>` : ''}</b>${esc(String(c.text).trim())}</span></button>`).join('')}`;
+  }
+  function pick(id, cap) { const was = get(id); if (!was || was.cap === cap || busy) return; Drive.change('plan', { op: 'post', was, v: Lists.withCap(was, cap) }, 300); paint(); }
   function words(x) {
     const to = toOf(x), t = v => String(v || '').trim(), part = (k, v) => (t(v) ? `${k ? `<h3>${k}</h3>` : ''}<p class="words">${esc(t(v))}</p>` : '');
     const offer = to === 'google' && (x.kind === 'offer' || x.kind === 'event');
-    return `${to === 'pin' || offer ? part('Title', x.title) : ''}${part({ pin: 'Description', google: 'Text' }[to] || 'Caption', x.caption) || (to === 'story' || to === 'cover' ? '' : '<p class="soft">No words yet.</p>')}${offer && x.start ? part('Dates', `${UI.day(x.start)} to ${x.end ? UI.day(x.end) : ''}`) : ''}${x.kind === 'offer' ? part('Offer code', x.code) : ''}${to === 'google' && BUTTONS[x.button] ? part('Button', BUTTONS[x.button]) : ''}${part('Link', x.link)}${to === 'pin' ? part('Board', x.board) : ''}`;
+    return `${to === 'pin' || offer ? part('Title', x.title) : ''}${Lists.choices(x).length ? options(x) : part({ pin: 'Description', google: 'Text' }[to] || 'Caption', x.caption) || (to === 'story' || to === 'cover' ? '' : '<p class="soft">No words yet.</p>')}${offer && x.start ? part('Dates', `${UI.day(x.start)} to ${x.end ? UI.day(x.end) : ''}`) : ''}${x.kind === 'offer' ? part('Offer code', x.code) : ''}${to === 'google' && BUTTONS[x.button] ? part('Button', BUTTONS[x.button]) : ''}${part('Link', x.link)}${to === 'pin' ? part('Board', x.board) : ''}`;
   }
   function paint() {
     if (!at || UI.top().name !== 'post' || !App.me()) return;
@@ -72,11 +78,11 @@
       ${st === 'ready' && Rate.ready() && !gone && App.saves() ? Out.html(x) : ''}${told}${words(x)}${App.saves() ? `<div class="cps"><button class="big alt" id="change">Change it</button><button class="big alt" id="day">${x.date ? 'Another day' : 'Give it a day'}</button></div>` : ''}${App.saves() || (!/^(mine|aside|ready)$/.test(st)) ? '' : '<p class="soft">Saving is off on this phone, so this is only to look at.</p>'}
       ${App.saves() && st === 'mine' ? `<div class="foot two"><button class="big alt" id="no">No</button><button class="big" id="yes" data-off="${gone || !Rate.ready() ? 1 : 0}">Yes, approve</button></div>` : App.saves() && st === 'aside' ? `<div class="foot"><button class="big alt" id="bring">Bring it back</button></div>` : App.saves() && st === 'ready' ? '<div class="foot"><button class="big alt" id="up">Mark as posted</button></div>' : ''}</div>`;
     $('#back').onclick = UI.back; if ($('#yes')) { $('#yes').onclick = () => answer(x, 'ok'); $('#no').onclick = () => no(x); } if ($('#bring')) $('#bring').onclick = () => answer(x, 'bring'); if ($('#up')) $('#up').onclick = () => Out.ask(x); if ($('#change')) { $('#change').onclick = () => Make.edit(get(x.id) || x); $('#day').onclick = () => Cal.ask(get(x.id) || x); } Out.wire(x);
-    press(); frames(x); $('#strip').scrollLeft = keep[0]; scrollTo(0, keep[1]); nth();
+    document.querySelectorAll('[data-opt]').forEach(b => { b.onclick = () => pick(x.id, b.dataset.opt); }); press(); frames(x); $('#strip').scrollLeft = keep[0]; scrollTo(0, keep[1]); nth();
   }
 
   // While it's looking at Drive's newest version, only the buttons say so: the photos stay as they are.
-  function press() { document.querySelectorAll('.post .foot button').forEach(b => { b.disabled = busy || b.dataset.off === '1'; }); if ($('#yes')) $('#yes').textContent = busy ? 'Saving' : 'Yes, approve'; }
+  function press() { document.querySelectorAll('.post .foot button').forEach(b => { b.disabled = busy || b.dataset.off === '1'; }); if ($('#yes')) $('#yes').textContent = busy ? 'Saving' : Lists.choices(get(at) || {}).length ? 'Approve this one' : 'Yes, approve'; }
 
   // ---------- the photos, in the shape they go out in ----------
   let fit = () => {}, nth = () => {};
@@ -116,7 +122,7 @@
     if (busy) return; busy = true; press();
     // Drive's newest version first: a yes is only for what you were looking at. Without a connection it's
     // checked again when it's saved.
-    await Promise.race([load(), new Promise(ok => { setTimeout(ok, 6000); })]); busy = false; press(); if (!App.me()) return; const now = get(x.id), was = { ok: Lists.obj(x.ok)[App.me()], aside: x.aside };
+    await Promise.race([load(), new Promise(ok => { setTimeout(ok, 6000); })]); busy = false; press(); if (!App.me()) return; const now = get(x.id), was = { ok: Lists.obj(x.ok)[App.me()], aside: x.aside, ...(x.caps ? { caps: x.caps, cap: x.cap } : {}) };
     if (now && sig(now) !== sig(x)) { paint(); toast('It was changed while you were looking. Have another look.'); return; }
     if (!now || state(now) !== (what === 'bring' ? 'aside' : 'mine')) { paint(); if (now) toast('That’s settled already.'); return; }
     const eid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, d = { id: x.id, eid, was };

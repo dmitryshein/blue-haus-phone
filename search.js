@@ -83,6 +83,21 @@
     morning: h => h >= 5 && h < 11, afternoon: h => h >= 12 && h < 17, evening: h => h >= 17 && h < 21, midday: h => h >= 11 && h < 14,
   };
 
+  // Not tags: worked out from what's known about each photo.
+  // Low light: tagged as night, blue hour or candles, or taken after dark (New York, by month). One that's tagged
+  // as daylight or comes out bright isn't. Sneak peeks: from a Sprout set with that name.
+  const LOW = ['night', 'blue-hour', 'candles', 'sparklers'], DAY = ['daylight', 'sunny', 'golden-hour', 'sunset', 'overcast', 'backdrop', 'office'], DARK = [18, 18, 20, 20, 21, 21, 21, 21, 20, 19, 17, 17];
+  const ABOUT = {
+    low: p => {
+      if (p.tags.some(t => LOW.includes(t))) return true;
+      const m = +(shoots[p.s].date || '').slice(5, 7);
+      return p.hour >= 0 && !!m && (p.hour >= DARK[m - 1] || p.hour < 5) && !p.tags.some(t => DAY.includes(t)) && !(colorApi && colorApi.match(p.rel, 'mood', 'bright'));
+    },
+    sneak: p => !!p.sneak,
+  };
+  const ABOUT_NAMES = { low: 'low light', sneak: 'sneak peeks' };
+  const ABOUT_WORDS = { low: ['low li', 'low lig', 'low ligh', 'low light', 'lowlight', 'low-light', 'low lighting', 'dim light', 'after dark', 'in the dark'], sneak: ['sneak p', 'sneak pe', 'sneak pee', 'sneak peek', 'sneak peeks', 'sneakpeek', 'sneakpeeks', 'sneak-peek', 'sneak-peeks', 'sneak', 'sneaks', 'sneak peak', 'sneak peaks'] };
+
   let photos = [], shoots = [], phraseMap = new Map(), maxWords = 4, shootHay = [];
 
   function addPhrase(phrase, crit) {
@@ -108,6 +123,7 @@
     phraseMap = new Map();
     renamed();
 
+    Object.entries(ABOUT_WORDS).forEach(([k, l]) => l.forEach(w => addPhrase(w, { kind: 'about', value: k, label: ABOUT_NAMES[k] })));
     // Areas first: the longest, most specific names win.
     const areas = new Set();
     shoots.forEach(s => { if (s.area) areas.add(s.area); });
@@ -175,6 +191,7 @@
     const qHero = byKind('hero').length > 0;
     const qColor = byKind('color');
     const qLabels = byKind('label').map(c => c.value);
+    const qAbout = [...new Set([...byKind('about').map(c => c.value), ...(filters.about || [])])].map(k => ABOUT[k]);
 
     const out = [];
     let hiddenDnp = 0;
@@ -200,6 +217,7 @@
       if (orient && p.o !== orient) continue;
       if ((filters.hero || qHero) && !p.hero) continue;
       if (qTimes.length && !qTimes.every(f => p.hour >= 0 && f(p.hour))) continue;
+      if (qAbout.length && !qAbout.every(f => f(p))) continue;
       let score = 0, ok = true;
       for (const c of qTags) {
         const has = c.value.some(t => p.tags.includes(t));
@@ -284,5 +302,5 @@
     return groups.filter(g => g.tags.length);
   }
 
-  window.Search = { renamed, rev: () => rev, build, run, parse, suggestions, labelTag, tagGroups, onThisDay, setColors: api => { colorApi = api; } };
+  window.Search = { ABOUT, ABOUT_NAMES, renamed, rev: () => rev, build, run, parse, suggestions, labelTag, tagGroups, onThisDay, setColors: api => { colorApi = api; } };
 })();

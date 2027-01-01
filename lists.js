@@ -75,7 +75,7 @@
       const l = Array.isArray(plan.posts) ? plan.posts : [], k = l.findIndex(x => x.id === id), x = l[k];
       if (!x || (x.log || []).some(e => e.id === eid) || sig(x) !== seen || (what === 'ok' ? said(x, who) : what === 'pass' ? !!x.aside : !x.aside)) return false;
       const e = { id: eid, at, by: who, do: what }; if (note) e.note = note;
-      l[k] = { ...x, ...(what === 'ok' ? { ok: { ...obj(x.ok), [who]: { sig: seen, at } } } : { aside: what === 'pass' ? { by: who, at } : null }), log: [...history(x), e].slice(-30) };
+      l[k] = { ...x, ...(what === 'ok' ? { ...(x.caps ? { caps: null, cap: null } : {}), ok: { ...obj(x.ok), [who]: { sig: seen, at } } } : { aside: what === 'pass' ? { by: who, at } : null }), log: [...history(x), e].slice(-30) };
       return true;
     },
     // Undo of exactly that, leaving alone whatever happened since.
@@ -83,7 +83,7 @@
       const l = Array.isArray(plan.posts) ? plan.posts : [], k = l.findIndex(x => x.id === id), x = l[k], e = x && (x.log || []).find(y => y.id === eid);
       if (!e) return false;
       const y = l[k] = { ...x, log: x.log.filter(z => z !== e) };
-      if (e.do === 'ok' && obj(obj(x.ok)[who]).at === e.at) { y.ok = { ...x.ok }; if (was.ok) y.ok[who] = was.ok; else delete y.ok[who]; }
+      if (e.do === 'ok' && obj(obj(x.ok)[who]).at === e.at) { y.ok = { ...x.ok }; if (was.ok) y.ok[who] = was.ok; else delete y.ok[who]; if (was.caps) { y.caps = was.caps; y.cap = was.cap; } }
       if (e.do === 'pass' && obj(x.aside).at === e.at) y.aside = null;
       if (e.do === 'bring' && !x.aside) y.aside = was.aside;
       return true;
@@ -242,7 +242,7 @@
         at.set(f, k);
       }
       if (k < 0) continue;
-      shoots[k].count++; if (!p.sneak) shoots[k].sneakOnly = false; photos.push({ rel: p.rel, file: p.file, s: k, shoot: shoots[k], o: p.o, hour: p.hour, tags: (tags.get(p.rel) || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean), hero: false, dnp: false });
+      shoots[k].count++; if (!p.sneak) shoots[k].sneakOnly = false; photos.push({ rel: p.rel, file: p.file, s: k, shoot: shoots[k], o: p.o, hour: p.hour, sneak: !!p.sneak, tags: (tags.get(p.rel) || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean), hero: false, dnp: false });
     }
     const aside = [...(list.aside || []), ...off.values()].map(s => { const c = obj(obj(names)[s.folder] || obj(names)[s.folder.replace(DNP, '')]).client; return { type: '', ...s, client: c || s.client, fileClient: s.client }; });
     return { shoots, photos, at, aside, customTypes: over.types || [] };
@@ -283,7 +283,13 @@
     a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
   }
-  const sig = x => hash(JSON.stringify(CONTENT.map(k => norm(x, k)))), said = (x, who) => !!(x.ok && x.ok[who] && x.ok[who].sig === sig(x));
+  const sig = x => hash(JSON.stringify(CONTENT.map(k => norm(x, k)))), said = (x, who) => { const o = x.ok && x.ok[who]; return !!o && (o.sig === sig(x) || (Array.isArray(o.also) && o.also.includes(sig(x)))); };
+  // The captions to pick from, like on the Mac (posts.js): the picked one's words are in `caption`.
+  function choices(x) {
+    const has = t => String(t || '').trim(), l = (x.caps || []).map(c => (c.id === x.cap ? { ...c, text: x.caption || '' } : c)).filter(c => c.id === x.cap || has(c.text));
+    return l.length > 1 && l.some(c => c.id === x.cap) ? l : [];
+  }
+  const withCap = (x, id) => { const l = choices(x), c = l.find(y => y.id === id); return c ? { ...x, caps: l, cap: id, caption: c.text } : x; };
   const history = x => (x.log || []).slice().sort((a, b) => (a.at || '').localeCompare(b.at || ''));
   // mine: waiting for you. theirs: waiting for your partner. ready: you both said yes.
   function postState(x, me, them) {
@@ -315,5 +321,5 @@
   }
   const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-  Object.assign(out, { merge, usedLine, standing, shape, sit, ymd, archive, place, color, labelDefs, labelsOn, TO, FORMATS, toOf, postTo, sig, history, postState, lastNote, byDate, crop, apply, client, clientOf, dueOf, pickOf, base, state, tally, csv, photos, sideOf, SNEAK, obj });
+  Object.assign(out, { merge, usedLine, standing, shape, sit, ymd, archive, place, color, labelDefs, labelsOn, TO, FORMATS, toOf, postTo, sig, choices, withCap, history, postState, lastNote, byDate, crop, apply, client, clientOf, dueOf, pickOf, base, state, tally, csv, photos, sideOf, SNEAK, obj });
 })(typeof window === 'undefined' ? module.exports : (window.Lists = {}));

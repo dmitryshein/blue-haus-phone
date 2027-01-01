@@ -71,7 +71,7 @@
     if (!beds) return; const could = ahead();
     beds.list.forEach((b) => b.view && b.view.set(Object.assign(b.parts.map((a) => ({ species: a.plant, score: few(a) ? 0 : could.has(a.area) ? could.get(a.area).score ?? a.score : a.score })), { deep: b.deep })));
   }
-  const labels = () => { if (beds) dash.draw('garden'); };
+  const labels = () => { if (beds) dash.draw('garden'); dash.draw('bars'); };
   dash.draw('garden', (el) => {
     const rows = areaRows(); if (!rows) { if (!beds) el.textContent = '—'; return; }
     const used = new Set(rows.map((a) => PLANTS[a.area]).filter(Boolean)), spare = Object.values(PLANTS).filter((p) => !used.has(p)); let extra = 0;
@@ -114,6 +114,69 @@
     grow();
   });
   if ('ResizeObserver' in window) { let was = null; const room = new ResizeObserver((l) => { const now = l[0].contentRect.width < 800; if (l[0].contentRect.width && now !== was) { if (was !== null) dash.draw('garden'); was = now; } }); document.querySelectorAll('[data-draw="garden"]').forEach((e) => room.observe(e)); }
+
+  // ----- Other ways to look at the parts: bars next to each other, how each one moved, and every number in one list.
+  // The choice stays on this computer. The garden is put away while another one is shown, so it costs nothing.
+  const LOOKS = ['garden', 'bars', 'trends', 'numbers'];
+  function look(k, keep) {
+    if (!LOOKS.includes(k)) k = 'garden';
+    document.querySelectorAll('[data-look]').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-look') === k)));
+    document.querySelectorAll('[data-seen]').forEach((e) => { e.hidden = e.getAttribute('data-seen') !== k; });
+    if (k !== 'garden' && beds) { beds.list.forEach((b) => b.view && b.view.stop()); beds = null; document.querySelectorAll('[data-draw="garden"]').forEach((e) => e.replaceChildren()); }
+    if (keep) { try { localStorage.setItem('hub.look', k); } catch (e) {} requestAnimationFrame(() => dash.draw(k)); }
+  }
+  document.querySelectorAll('[data-look]').forEach((b) => b.addEventListener('click', () => look(b.getAttribute('data-look'), true)));
+  let was = ''; try { was = localStorage.getItem('hub.look') || ''; } catch (e) {} look(was);
+  const go = (area, num) => { openArea(area); if (num) { window.hubNum = num; syncKind(); } dash.setLink('area-' + area); };
+
+  dash.draw('bars', (el) => {
+    const rows = areaRows(); if (!rows) { el.textContent = '—'; return; }
+    const could = ahead(), todo = new Set(first('thisWeek').filter((x) => x.state === 'open').map((x) => x.area));
+    const list = [...rows].sort((a, b) => (few(a) - few(b)) || (b.score ?? -1) - (a.score ?? -1) || a.order - b.order);
+    const scale = make('div', 'hub-bars-scale', make('span'), make('span', 'at', ...[[0, '0'], [60, '60'], [80, '80'], [100, '100']].map(([v, t]) => { const s = make('i', '', t); s.style.left = v + '%'; return s; })), make('span'), make('span'));
+    el.replaceChildren(...list.map((a) => {
+      const to = could.get(a.area), up = to && !few(a) && to.score > a.score, bar = fill(a.score, a.status), b = make('button', 'hub-barrow' + (few(a) ? ' thin' : ''));
+      if (up) { const g = make('span', 'hub-bar-could'); g.style.left = a.score + '%'; g.style.width = (to.score - a.score) + '%'; bar.append(g); }
+      const n = make('span', 'n', a.score == null ? '–' : up ? make('b', '', to.score) : areaCell('score', a, a.score));
+      b.append(make('span', 'hub-bar-name', a.name, ...(todo.has(a.area) ? [make('small', '', 'Next step')] : [])), bar, n, a.score == null ? word('Not checked') : few(a) ? word(`${a.checked} of ${a.total} checked`) : word(big(window.hubWord(up ? window.hubStatusOf(to.score) : a.status)), up ? window.hubStatusOf(to.score) : a.status));
+      b.type = 'button'; b.title = `${a.name} makes up ${a.share}% of the overall score`; b.addEventListener('click', () => go(a.area)); return b;
+    }), scale);
+  });
+
+  const from = (d) => Date.now() - dayOf(d) > 300 * 86400000 ? d3.utcFormat("%b '%y")(dayOf(d)) : fmtDate(d);
+  // Each part's score over time, all on the same 0 to 100, so they can be compared at a glance.
+  dash.draw('trends', (el) => {
+    const d = dash.data('scoreHistory'), rows = areaRows(), o = ov(); if (d.status !== 'ok' || !rows) { el.textContent = '—'; return; }
+    const tiles = [{ area: 'all', name: 'The whole business', score: o && o.score, status: o ? o.status : '' }, ...layout().flatMap((g) => g.list)], lines = [], ends = d3.extent(d.data, (r) => dayOf(r.date));
+    el.replaceChildren(...tiles.map((a) => {
+      const pts = d.data.filter((r) => r.scope === a.area && r.score != null), f = pts[0], l = pts[pts.length - 1], up = f && l ? l.score - f.score : 0, box = make('span', 'hub-trend-line');
+      const b = make('button', 'hub-trend', make('span', 'hub-trend-name', a.name), make('span', 'hub-trend-n', make('b', '', a.score == null ? '–' : a.score), make('span', 'hub-small', pts.length < 2 ? (pts.length ? 'First check' : 'Not checked') : up ? `${up > 0 ? 'Up' : 'Down'} ${Math.abs(up)} since ${from(f.date)}` : `Level since ${from(f.date)}`)), box);
+      b.type = 'button'; b.title = 'Show it in History';
+      b.addEventListener('click', () => { dash.setParams({ scope: a.area }); document.querySelectorAll('[data-tab="history"]').forEach((t) => t.click()); window.scrollTo(0, 0); });
+      if (pts.length) lines.push([box, pts]); return b;
+    }), make('p', 'hub-small', 'The green line is 80, where healthy starts. Choose a part to see it in History.'));
+    lines.forEach(([box, pts]) => {
+      const W = Math.max(120, box.clientWidth), H = 64, x = d3.scaleUtc().domain(+ends[0] === +ends[1] ? [d3.utcDay.offset(ends[0], -3), ends[1]] : ends).range([5, W - 6]), y = d3.scaleLinear().domain([0, 100]).range([H - 6, 6]), l = pts[pts.length - 1];
+      const svg = d3.select(box).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img').attr('aria-label', pts.map((p) => `${fmtDate(p.date)} ${p.score}`).join(', '));
+      svg.append('line').attr('x1', 0).attr('x2', W).attr('y1', y(80)).attr('y2', y(80)).style('stroke', 'var(--color-ok)').style('opacity', .45); svg.append('line').attr('x1', 0).attr('x2', W).attr('y1', y(0)).attr('y2', y(0)).style('stroke', 'var(--color-border-line)');
+      svg.append('path').attr('d', d3.line().x((p) => x(dayOf(p.date))).y((p) => y(p.score))(pts)).style('fill', 'none').style('stroke', dash.colors[0]).style('stroke-width', 2).style('stroke-linejoin', 'round').style('stroke-linecap', 'round');
+      const dot = svg.append('circle').attr('r', 4.5).style('fill', dash.colors[0]).style('stroke', 'var(--color-panel)').style('stroke-width', 2), at = (p) => dot.attr('cx', x(dayOf(p.date))).attr('cy', y(p.score)); at(l);
+      const tip = make('span', 'hub-tip'); tip.hidden = true; box.append(tip);
+      svg.on('pointermove', (ev) => { const [mx] = d3.pointer(ev), p = pts[d3.leastIndex(pts, (q) => Math.abs(x(dayOf(q.date)) - mx))]; at(p); tip.hidden = false; tip.textContent = `${fmtDate(p.date)}: ${p.score}`; tip.style.left = Math.max(44, Math.min(W - 44, x(dayOf(p.date)))) + 'px'; tip.style.top = y(p.score) + 'px'; }).on('pointerleave', () => { tip.hidden = true; at(l); });
+    });
+  });
+
+  dash.draw('numbers', (el) => {
+    const s = dash.data('scores'), groups = layout(); if (s.status !== 'ok' || !areaRows()) { el.textContent = '—'; return; }
+    el.replaceChildren(heads('What we track', 'Now', 'Goal', 'Score', ''), ...groups.flatMap((g) => g.list).flatMap((a) => {
+      const list = s.data.filter((m) => m.area === a.area), h = make('div', 'hub-all-part', make('b', '', a.name), make('span', 'hub-small', a.score == null ? 'Not checked yet' : few(a) ? `${a.checked} of ${a.total} checked so far` : `${a.score} out of 100`));
+      return [h, ...list.map((m) => {
+        const rating = m.better === 'rating', place = m.kind === 'listing', now = m.latest == null ? '–' : place ? (m.latest === 0 ? 'Today' : `${m.latest} ${m.latest === 1 ? 'day' : 'days'} ago`) : rating ? fmtNum(m.latest) : fmtVal(m.latest, m.unit);
+        const goal = place ? `Every ${m.target} days` : rating ? '5 out of 5' : m.target == null ? 'Not set' : fmtVal(m.target, m.unit), label = m.score != null ? word(big(window.hubWord(m.status)), m.status) : word(m.status === 'stale' ? 'Ready for a check' : rating ? 'Rate it' : m.latest != null ? 'Needs a goal' : 'Not checked yet');
+        return make('div', 'hub-line', line({ name: m.name, now: [now], goal, score: m.score, status: m.status, label, open: false, fn: () => go(a.area, m.id) }));
+      })];
+    }));
+  });
 
   const putAt = (e, p) => { e.style.setProperty('--wide', p.wide); e.style.setProperty('--narrow', p.narrow); e.style.setProperty('--col', p.col); };
   dash.draw('areas', (el) => {

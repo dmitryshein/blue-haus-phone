@@ -583,7 +583,19 @@ window.MacRules = ({ App, Shared, Marks, Undo, Review, Sidebar, Today, Faces, Mo
   }
   const sigs = new WeakMap(); // a post is never changed in place, so its fingerprint only has to be worked out once
   function sig(x) { let s = sigs.get(x); if (!s) { s = hash(JSON.stringify(CONTENT.map(k => norm(x, k)))); sigs.set(x, s); } return s; }
-  const said = (x, who) => !!(x.ok && x.ok[who] && x.ok[who].sig === sig(x));
+  // More than one caption to pick from: `caps` has all of them, `cap` is the one it would go out with (its words
+  // are in `caption`). A pitch is a yes to each one, so the other person can pick any of them and approve it.
+  const MAX_CAPS = 4, full = t => String(t || '').trim();
+  function choices(x) {
+    const l = (x.caps || []).map(c => (c.id === x.cap ? { ...c, text: x.caption || '' } : c)).filter(c => c.id === x.cap || full(c.text));
+    return l.length > 1 && l.some(c => c.id === x.cap) ? l : [];
+  }
+  const capTexts = x => new Set([full(x.caption), ...(x.caps || []).map(c => full(c.text))]);
+  const withCap = (x, id) => { const l = choices(x), c = l.find(y => y.id === id); return c ? { ...x, caps: l, cap: id, caption: c.text } : x; };
+  // Captions that weren't in the last version either of you pitched.
+  const newCaps = x => { const v = versions(x).pop(), had = v && capTexts(v.v); return had ? choices(x).filter(c => !had.has(full(c.text))).length : 0; };
+  const yes = (x, all) => { const also = all ? choices(x).filter(c => c.id !== x.cap).map(c => sig(withCap(x, c.id))) : []; return { sig: sig(x), at: now(), ...(also.length ? { also } : {}) }; };
+  const said = (x, who) => { const o = x.ok && x.ok[who]; return !!o && (o.sig === sig(x) || (Array.isArray(o.also) && o.also.includes(sig(x)))); };
 
   // mine: waiting for you. theirs: waiting for your partner. ready: you both said yes.
   function state(x) {
@@ -608,7 +620,7 @@ window.MacRules = ({ App, Shared, Marks, Undo, Review, Sidebar, Today, Faces, Mo
     let v = all.filter(e => e.v).length;
     return all.map(e => (e.v && v-- > KEEP ? { ...e, v: undefined } : e)).slice(-30);
   }
-  const snap = x => Object.fromEntries(CONTENT.filter(k => x[k] !== undefined).map(k => [k, x[k]]));
+  const snap = x => ({ ...Object.fromEntries(CONTENT.filter(k => x[k] !== undefined).map(k => [k, x[k]])), ...(choices(x).length ? { caps: choices(x), cap: x.cap } : {}) });
 
   // What's different, in words: "changed the cover, added 2 photos".
   function changes(a, b) {
@@ -620,7 +632,9 @@ window.MacRules = ({ App, Shared, Marks, Undo, Review, Sidebar, Today, Faces, Mo
     if (plus) out.push(`added ${n(plus)}`);
     if (minus) out.push(`took out ${n(minus)}`);
     if (!same(a, b, 'look') || !same(a, b, 'crops')) out.push('changed the crop');
-    if (!same(a, b, 'caption')) out.push(placeOf(b) === 'instagram' ? 'changed the caption' : 'changed the text');
+    const had = capTexts(a), caps = choices(b), ids = new Set((a.caps || []).map(c => c.id)), fresh = caps.filter(c => !ids.has(c.id) && !had.has(full(c.text))).length, word = placeOf(b) === 'instagram' ? 'caption' : 'text';
+    if (fresh && caps.length > 1) out.push(`gave ${caps.length} ${word}s to pick from`);
+    else if (!same(a, b, 'caption')) out.push(a.caps && had.has(full(b.caption)) ? `picked another ${word}` : `changed the ${word}`);
     if (!same(a, b, 'title')) out.push('changed the title');
     if (!same(a, b, 'board')) out.push('changed the board');
     if (!same(a, b, 'link') || !same(a, b, 'button')) out.push('changed the link');
@@ -663,10 +677,12 @@ window.MacRules = ({ App, Shared, Marks, Undo, Review, Sidebar, Today, Faces, Mo
   // Your yes, sent to the other person. If they already said yes to exactly this, it's ready.
   function pitch(x, note = '', label = 'pitched a post') {
     const v = versions(x).pop(), back = !!v && v.by !== Marks.me();
-    const e = { do: back ? 'back' : 'pitch', note: note.trim() || undefined, what: v ? changes(v.v, x) : undefined, v: snap(x) };
-    return put({ ...x, ed: Marks.me(), aside: null, forced: null, ok: { ...(x.ok || {}), [Marks.me()]: { sig: sig(x), at: now() } }, log: entry(x, e.do, e) }, label);
+    const many = choices(x).length, e = { do: back ? 'back' : 'pitch', note: note.trim() || undefined, what: v ? changes(v.v, x) : many ? [`gave ${many} ${placeOf(x) === 'instagram' ? 'captions' : 'texts'} to pick from`] : undefined, v: snap(x) };
+    // With more than one caption the other person always gets to pick, even when their own is one of them.
+    return put({ ...x, ed: Marks.me(), aside: null, forced: null, ok: { ...(many ? {} : x.ok || {}), [Marks.me()]: yes(x, true) }, log: entry(x, e.do, e) }, label);
   }
-  const approve = (x, note = '') => put({ ...x, ok: { ...(x.ok || {}), [Marks.me()]: { sig: sig(x), at: now() } }, log: entry(x, 'ok', { note: note.trim() || undefined }) }, 'approved a post');
+  // The caption that was picked is the one. The others stay in the history.
+  const approve = (x, note = '') => put({ ...x, ...(x.caps ? { caps: null, cap: null } : {}), ok: { ...(x.ok || {}), [Marks.me()]: yes(x) }, log: entry(x, 'ok', { note: note.trim() || undefined }) }, 'approved a post');
   const pass = (x, note = '') => put({ ...x, aside: { by: Marks.me(), at: now() }, log: entry(x, 'pass', { note: note.trim() || undefined }) }, 'set a post aside');
   const bring = x => put({ ...x, aside: null, log: entry(x, 'bring') }, 'brought a post back');
   const force = x => put({ ...x, forced: { by: Marks.me(), at: now(), sig: sig(x) }, log: entry(x, 'forced') }, 'skipped approval');
@@ -751,7 +767,7 @@ window.MacRules = ({ App, Shared, Marks, Undo, Review, Sidebar, Today, Faces, Mo
     return `${t(x.caption)}${t(x.link) ? `\n\nLink\n${t(x.link)}` : ''}`.trim();
   }
 
-  window.Posts = { named, TO, PLACES, BUTTONS, CONTENT, T, toOf, placeOf, labelOf, sig, same, state, forced, waiting, lost, log, versions, lastNote, told, status, changes,
+  window.Posts = { choices, withCap, newCaps, MAX_CAPS, named, TO, PLACES, BUTTONS, CONTENT, T, toOf, placeOf, labelOf, sig, same, state, forced, waiting, lost, log, versions, lastNote, told, status, changes,
     get, put, fresh, pitch, approve, pass, bring, force, setWhen, remove, posted, usedOn, placeOfUse, ymd, today, clock, day, when, byDate, checks, words, list, vendorsOf };
 })();
   Posts = window.Posts;

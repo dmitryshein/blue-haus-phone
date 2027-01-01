@@ -50,7 +50,7 @@
     for (const s of D.shoots) if (s.side === where) { add(P, Lists.place(s), s.count); add(C, s.client, s.count); add(T, s.type, s.count); }
     for (const p of D.photos) if (D.shoots[p.s].side === where) for (const t of p.tags) add(G, t, 1);
     const of = (m, kind, label, text) => [...m].map(([k, c]) => ({ kind, label: label(k), text: text(k), key: k, n: c })), low = k => k.toLowerCase();
-    const l = [...of(P, 'place', k => k, low), ...of(G, 'tag', Search.labelTag, Search.labelTag), ...of(C, 'client', k => k, low), ...of(T, 'type', many, low)];
+    const l = [...of(P, 'place', k => k, low), ...of(G, 'tag', Search.labelTag, Search.labelTag), ...Object.entries(Search.ABOUT_NAMES).map(([k, label]) => ({ kind: 'about', label, text: label, key: k, n: D.photos.filter(p => D.shoots[p.s].side === where && Search.ABOUT[k](p)).length })).filter(x => x.n), ...of(C, 'client', k => k, low), ...of(T, 'type', many, low)];
     l.forEach(x => { x.words = x.text.split(/[\s,/&-]+/).filter(Boolean); }); return (ideas[where] = l);
   }
   function finish(q) {
@@ -108,7 +108,7 @@
     const l = known(Side.now()), by = (kind, m) => l.filter(x => x.kind === kind).sort((a, b) => b.n - a.n).slice(0, m), seen = SEEN.map(([t, label]) => { const x = l.find(y => y.kind === 'tag' && y.key === t); return x && { ...x, label, text: label.toLowerCase() }; }).filter(Boolean).slice(0, 10), best = run('best').list.length, old = lately();
     const chips = (title, x) => (x.length ? `<h3>${title}</h3><div class="chips">${x.map(y => `<button data-q="${esc(y.text)}">${esc(y.label)}${y.n ? `<small>${whole(y.n)}</small>` : ''}</button>`).join('')}</div>` : '');
     const has = marks(), tagged = defs().map(d => ({ text: d.name.toLowerCase(), label: d.name, n: D.photos.reduce((k, p) => k + (D.shoots[p.s].side === Side.now() && has(p.rel, d.id) && Rate.photo(p.rel) ? 1 : 0), 0) })).filter(x => x.n);
-    res.innerHTML = freshChip() + chips('Lately', old.map(q => ({ text: q, label: q }))) + chips('Shoots', [...(best ? [{ text: 'best', label: '★ Top of the top', n: best }] : []), ...by('type', 7)]) + chips('Labels', tagged) + chips('Places', by('place', 9)) + chips('In the photo', seen);
+    res.innerHTML = freshChip() + chips('Lately', old.map(q => ({ text: q, label: q }))) + chips('Shoots', [...(best ? [{ text: 'best', label: '★ Top of the top', n: best }] : []), ...by('type', 7)]) + chips('Labels', tagged) + chips('Places', by('place', 9)) + chips('In the photo', [...l.filter(x => x.kind === 'about').map(x => ({ ...x, label: x.label[0].toUpperCase() + x.label.slice(1) })), ...seen]);
     wireFresh(res); res.querySelectorAll('[data-q]').forEach(b => { b.onclick = () => { $('#q').blur(); say(b.dataset.q); remember(); scrollTo(0, 0); }; });
   }
 
