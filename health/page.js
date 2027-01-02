@@ -62,7 +62,7 @@
     return groups;
   }
   // The garden. Each part keeps its own plant; a new part gets the next one that is free.
-  const PLANTS = { money: 'peony', leads: 'sunflower', delivery: 'tulip', reviews: 'rose', website: 'daisy', instagram: 'dahlia', listings: 'lavender', pinterest: 'poppy', automations: 'fern', team: 'hydrangea' };
+  const PLANTS = { money: 'peony', leads: 'sunflower', delivery: 'tulip', reviews: 'rose', website: 'daisy', instagram: 'dahlia', listings: 'lavender', tiktok: 'poppy', automations: 'fern', team: 'hydrangea' };
   let garden, beds = null;
   const few = (a) => a.score == null || a.checked * 2 < a.total;
   // Each part's score once the steps being looked at are done. Empty when the page shows today.
@@ -224,14 +224,14 @@
   });
 
   function syncKind() {
-    const own = window.hubArea === 'listings', d = dash.data('listings');
+    const own = window.hubArea === 'listings', d = dash.data('listings'), m = dash.data('metrics');
     const places = own || (d.status === 'ok' && d.data.some((l) => l.area === window.hubArea && l.active !== false && l.active !== 'false'));
     let moved = false;
     const show = (p, on) => { if (p.hidden === on) { p.hidden = !on; moved = true; } };
-    document.querySelectorAll('[data-kind]').forEach((p) => show(p, p.getAttribute('data-kind') === 'listings' ? places : !own));
+    document.querySelectorAll('[data-kind]').forEach((p) => show(p, p.getAttribute('data-kind') === 'listings' ? places : !own || (d.status === 'ok' && m.status === 'ok' && m.data.some((x) => x.area === 'listings' && x.active !== false && x.active !== 'false'))));
     document.querySelectorAll('[data-own-listings]').forEach((p) => show(p, own));
-    const m = dash.data('metrics'), num = window.hubNum;
-    const saves = !!num && (num.startsWith('L-') || (m.status === 'ok' && m.data.some((x) => x.id === num && x.better === 'rating')));
+    const num = window.hubNum;
+    const saves = !!num && (num.startsWith('L-') || (m.status === 'ok' && m.data.some((x) => x.id === num && (x.better === 'rating' || x.hand))));
     document.querySelectorAll('[data-saving]').forEach((p) => { p.hidden = !saves; });
     if (moved) requestAnimationFrame(() => ['metrics', 'listings', 'placePick'].forEach((n) => dash.draw(n)));
   }
@@ -267,6 +267,16 @@
       const date = window.hubToday();
       await db.doc(`data/hub/readings/rate-${date}-${metricId}-${window.hubRater}`)
         .set({ metric: metricId, date, value, by: window.hubRater, note: 'Rated on the hub', source: 'Opinion', at: new Date().toISOString() });
+    } catch (e) { saved = false; }
+    document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = saved; });
+  }
+
+  // A number nobody fetches for us: typed in here, once a day at most. Typing it again the same day replaces it.
+  async function saveHand(metricId, value) {
+    let saved = true;
+    try {
+      const db = await claude.use('db'), date = window.hubToday();
+      await db.doc(`data/hub/readings/hand-${date}-${metricId}`).set({ metric: metricId, date, value, by: window.hubRater, note: '', source: 'Typed in', at: new Date().toISOString() });
     } catch (e) { saved = false; }
     document.querySelectorAll('#unsaved').forEach((p) => { p.hidden = saved; });
   }
@@ -351,6 +361,13 @@
           rate.append(b);
         });
         wide.append(rate, who);
+      }
+      if (def.hand) {
+        const f = document.createElement('form'), lab = document.createElement('label'), put = document.createElement('input'), go = document.createElement('button');
+        f.className = 'hub-form hub-hand'; lab.append('The number today ', put); put.type = 'number'; put.step = 'any'; put.required = true; put.inputMode = 'decimal'; put.setAttribute('aria-label', m.name);
+        go.type = 'submit'; go.className = 'hub-btn'; go.textContent = 'Save'; f.append(lab, go);
+        f.addEventListener('submit', (e) => { e.preventDefault(); const v = Number(put.value); if (put.value !== '' && Number.isFinite(v)) { go.disabled = true; saveHand(m.id, v).then(() => { go.disabled = false; }); } });
+        wide.append(f);
       }
       if (hist.length >= 2) {
         const box = document.createElement('div'); box.className = 'hub-spark'; box.setAttribute('data-source', 'readings');
